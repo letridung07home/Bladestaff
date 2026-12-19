@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
-import { GRID_H, GRID_W, type FxItem } from '../game/battle';
 import { SLOT_UNLOCK, gearStatText, itemPower, stageBaseReward } from '../game/engine';
 import { ELEMENT_INFO, RARITY_COLOR, RARITY_NAME, SKILL_MAP } from '../game/skills';
 import { actions, getGameState, useGame } from '../game/store';
 import { REGION_MAP, REGIONS } from '../game/world';
 import type { RegionDef } from '../game/types';
+import { BattleView } from '../three/battleView';
+import { themeFor } from '../three/theme';
 import { fmt } from '../ui';
 
 function compText(region: RegionDef, comp: { mob: string; count: number }[]) {
@@ -122,42 +123,19 @@ function BattleHub() {
 }
 
 // ---------------------------------------------------------------------------
-// Arena FX
-// ---------------------------------------------------------------------------
-
-function FxView({ f }: { f: FxItem }) {
-  const left = `${((f.x + 0.5) / GRID_W) * 100}%`;
-  const top = `${((f.y + 0.5) / GRID_H) * 100}%`;
-  if (f.kind === 'burst') {
-    return (
-      <div
-        className={`fx-burst ${f.big ? 'big' : ''}`}
-        style={{ left, top, borderColor: f.color, color: f.color, animationDuration: `${f.maxTtl}s` }}
-      />
-    );
-  }
-  return (
-    <div
-      className={`fx-text ${f.big ? 'big' : ''} ${f.icon ? 'cast' : ''}`}
-      style={{ left, top, color: f.color, animationDuration: `${f.maxTtl}s` }}
-    >
-      {f.icon && <Icon name={f.icon} size={12} />}
-      <span>{f.text}</span>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Arena
+// Arena (3D stage + DOM HUD)
 // ---------------------------------------------------------------------------
 
 function BattleArena() {
   const s = useGame();
   const b = s.battle!;
   const region = REGION_MAP[b.regionId];
+  const theme = themeFor(region.id);
   const hero = b.units.find((u) => u.hero)!;
   const [shake, setShake] = useState<number | null>(null);
   const shakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<BattleView | null>(null);
 
   const active = b.status === 'fighting' && !b.paused;
 
@@ -173,6 +151,26 @@ function BattleArena() {
     const id = setTimeout(() => actions.startBattle(b.regionId, b.stageIndex), 1900);
     return () => clearTimeout(id);
   }, [b.status, s.autoRepeat, b.isBoss, b.regionId, b.stageIndex]);
+
+  // Mount the 3D arena once.
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+    const view = new BattleView(el);
+    viewRef.current = view;
+    const st = getGameState();
+    if (st.battle && st.player) view.sync(st.battle, REGION_MAP[st.battle.regionId], st.player);
+    return () => {
+      viewRef.current = null;
+      view.dispose();
+    };
+  }, []);
+
+  // Push every battle tick into the scene.
+  useEffect(() => {
+    const st = getGameState();
+    if (st.battle && st.player) viewRef.current?.sync(st.battle, REGION_MAP[st.battle.regionId], st.player);
+  });
 
   const cast = (i: number) => {
     const st = getGameState().battle;
@@ -216,7 +214,10 @@ function BattleArena() {
   const ultDeg = Math.max(0, Math.min(100, hero.ult)) * 3.6;
 
   return (
-    <div className="battle-arena" style={{ backgroundImage: `url(${region.art})` }}>
+    <div
+      className="battle-arena"
+      style={{ background: `linear-gradient(180deg, ${theme.skyTop} 0%, ${theme.skyMid} 46%, ${theme.skyBottom} 100%)` }}
+    >
       <div className="arena-shade" />
 
       <div className="battle-top">
@@ -244,58 +245,15 @@ function BattleArena() {
         </div>
       </div>
 
-      <div className={`battle-stage ${b.status === 'fighting' ? 'live' : ''}`}>
-        <div className="battle-grid" />
-        {b.units.map(
-          (u) =>
-            u.alive && (
-              <div
-                key={u.id}
-                className={`bunit team-${u.team} ${u.boss ? 'boss' : ''} ${u.hero ? 'hero' : ''} ${
-                  u.hitFlash > 0 ? 'hit' : ''
-                } ${u.castFlash > 0 ? 'cast' : ''} ${u.stun > 0 ? 'stunned' : ''}`}
-                style={{
-                  left: `${((u.x + 0.5) / GRID_W) * 100}%`,
-                  top: `${((u.y + 0.5) / GRID_H) * 100}%`,
-                  ['--uc' as string]: u.color,
-                }}
-              >
-                <div className="bunit-token">
-                  {u.portrait ? <img src={u.portrait} alt={u.name} /> : <Icon name={u.icon} size={u.boss ? 26 : 18} />}
-                  {u.boss && (
-                    <span className="bunit-crown">
-                      <Icon name="crown" size={10} />
-                    </span>
-                  )}
-                </div>
-                <div className="bunit-hp">
-                  <div className={`bunit-hp-fill ${u.team}`} style={{ width: `${Math.max(0, (u.hp / u.maxHp) * 100)}%` }} />
-                  {u.shield > 0 && (
-                    <div className="bunit-shield" style={{ width: `${Math.min(100, (u.shield / u.maxHp) * 100)}%` }} />
-                  )}
-                </div>
-                {u.stun > 0 && (
-                  <span className="bunit-stun">
-                    <Icon name="sparkle" size={9} />
-                  </span>
-                )}
-                {u.buffTimer > 0 && (
-                  <span className="bunit-buff">
-                    <Icon name="arrowUp" size={8} strokeWidth={3.2} />
-                  </span>
-                )}
-                {(u.boss || u.hero) && <div className="bunit-name">{u.name}</div>}
-              </div>
-            ),
-        )}
-        {b.fx.map((f) => (
-          <FxView key={f.id} f={f} />
-        ))}
-        {b.paused && b.status === 'fighting' && (
-          <div className="paused-banner">
-            <Icon name="pause" size={16} /> Paused
-          </div>
-        )}
+      <div className="battle3d-wrap">
+        <div className={`battle-stage3d ${b.status === 'fighting' ? 'live' : ''}`}>
+          <div className="battle3d-mount" ref={mountRef} />
+          {b.paused && b.status === 'fighting' && (
+            <div className="paused-banner">
+              <Icon name="pause" size={16} /> Paused
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="battle-bottom">
