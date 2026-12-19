@@ -216,7 +216,7 @@ export function buildDig(): PoiModel {
 export function buildStatue(): PoiModel & {
   halo: THREE.Mesh;
   glow: THREE.Mesh;
-  stoneMats: THREE.MeshLambertMaterial[];
+  stoneMat: THREE.MeshLambertMaterial;
   lightMat: THREE.MeshLambertMaterial;
 } {
   const group = new THREE.Group();
@@ -270,7 +270,7 @@ export function buildStatue(): PoiModel & {
   beam.position.y = 1.3;
   beam.visible = false;
   group.add(beam);
-  return { group, ring, halo, glow, aura, beam, stoneMats: [stone], lightMat: light };
+  return { group, ring, halo, glow, aura, beam, stoneMat: stone, lightMat: light };
 }
 
 export function buildPortal(): PoiModel {

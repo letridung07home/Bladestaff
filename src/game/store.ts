@@ -375,7 +375,9 @@ export const actions = {
     const draft = structuredClone(p);
     draft.currentRegion = regionId;
     if (!draft.regions[regionId]) draft.regions[regionId] = createRegionProgress(REGION_MAP[regionId]);
-    commit(draft);
+    commit(draft, {
+      toasts: withToasts(state.toasts, [mkToast(`Welcome to ${REGION_MAP[regionId].name}!`, 'portal', 'violet', 3600)]),
+    });
   },
 
   worldStep(regionId: string, x: number, y: number) {
@@ -459,6 +461,23 @@ export const actions = {
       }
     }
 
+    // Portal: stepping onto the gate after the boss falls travels to the next region.
+    const nextId = REGION_ORDER[REGION_ORDER.indexOf(regionId) + 1];
+    if (
+      nextId &&
+      rp.bossDefeated &&
+      draft.unlockedRegions.includes(nextId) &&
+      x === region.bossPos[0] &&
+      y === region.bossPos[1]
+    ) {
+      const nextDef = REGION_MAP[nextId];
+      draft.currentRegion = nextId;
+      if (!draft.regions[nextId]) draft.regions[nextId] = createRegionProgress(nextDef);
+      ts.push(mkToast(`Welcome to ${nextDef.name}!`, 'portal', 'violet', 3600));
+      commit(draft, { toasts: withToasts(state.toasts, ts) });
+      return;
+    }
+
     const extra: Partial<GameState> = ts.length > 0 ? { toasts: withToasts(state.toasts, ts) } : {};
     commit(draft, extra);
   },
@@ -496,14 +515,19 @@ export const actions = {
   retryStage() {
     const b = state.battle;
     if (!b) return;
-    actions.startBattle(b.regionId, b.stageIndex);
+    // A retried map battle keeps its monster link so a win still clears that monster.
+    const ps = state.pendingSpawn;
+    actions.startBattle(b.regionId, b.stageIndex, {
+      ...(ps ? { spawnIdx: ps.spawnIdx } : {}),
+      fromWorld: state.battleFromWorld,
+    });
   },
 
   nextStage() {
     const b = state.battle;
     if (!b) return;
     const next = b.isBoss ? b.stageIndex : Math.min(4, b.stageIndex + 1);
-    actions.startBattle(b.regionId, next);
+    actions.startBattle(b.regionId, next, { fromWorld: state.battleFromWorld });
   },
 
   returnFromBattle() {
