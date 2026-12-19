@@ -7,8 +7,10 @@ export interface PoiModel {
   group: THREE.Group;
   spin?: THREE.Object3D;
   float?: THREE.Object3D;
-  rise?: THREE.Object3D;
   ring?: THREE.Mesh;
+  halo?: THREE.Mesh;
+  aura?: THREE.Mesh;
+  beam?: THREE.Mesh;
   baseFloatY?: number;
 }
 
@@ -211,7 +213,12 @@ export function buildDig(): PoiModel {
   return { group, spin: float, float, baseFloatY: 0.7, ring };
 }
 
-export function buildStatue(): PoiModel & { halo: THREE.Mesh; glow: THREE.Mesh } {
+export function buildStatue(): PoiModel & {
+  halo: THREE.Mesh;
+  glow: THREE.Mesh;
+  stoneMats: THREE.MeshLambertMaterial[];
+  lightMat: THREE.MeshLambertMaterial;
+} {
   const group = new THREE.Group();
   const stone = lam(0xb9b3a3);
   const light = lam(0xd8d4c6);
@@ -232,7 +239,38 @@ export function buildStatue(): PoiModel & { halo: THREE.Mesh; glow: THREE.Mesh }
   group.add(halo);
   const ring = glowRing(0x6fe7a9, 0.42, 0.6);
   group.add(ring);
-  return { group, ring, halo, glow };
+
+  // One-shot awakening flash: an expanding light ring on the ground and a rising light column.
+  const aura = new THREE.Mesh(
+    new THREE.RingGeometry(0.5, 0.62, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe08a,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  aura.rotation.x = -Math.PI / 2;
+  aura.position.y = 0.05;
+  aura.visible = false;
+  group.add(aura);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.42, 2.6, 12, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe6a0,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  beam.position.y = 1.3;
+  beam.visible = false;
+  group.add(beam);
+  return { group, ring, halo, glow, aura, beam, stoneMats: [stone], lightMat: light };
 }
 
 export function buildPortal(): PoiModel {

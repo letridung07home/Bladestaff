@@ -38,6 +38,9 @@ const WALK_TIME = 0.2;
 const CAM_BACK = 8.4;
 const CAM_HEIGHT = 11.0;
 const CAM_AHEAD = 1.2;
+const TRAIL_STEP = 0.06;
+const TRAIL_LEN = 40;
+const FOLLOW_GAP = 13;
 
 const wx = (x: number) => x - HALF_W;
 const wz = (y: number) => y - HALF_H;
@@ -82,8 +85,10 @@ interface PoiEntry {
   shown: boolean;
   pop: number;
   alert?: { sprite: THREE.Sprite; baseY: number };
-  awaken?: () => void;
+  awaken?: (burst?: boolean) => void;
   awake?: boolean;
+  primed?: boolean;
+  wake?: number;
 }
 
 interface EnemyEntry {
@@ -546,13 +551,29 @@ export class WorldView {
     {
       const model = buildStatue();
       const e = attach(model, r.statue[0], r.statue[1], 1);
+      // Sit the statue toward the back of its tile so the hero can stand in front of it.
+      model.group.position.set(wx(r.statue[0]) - 0.16, 0, wz(r.statue[1]) - 0.26);
       e.kind = 'statue';
       e.key = 'statue';
-      e.awaken = () => {
+      e.awaken = (burst = true) => {
+        // Sleeping statue: cool grey stone and a green ring. Awake: warm gilded stone and a gold ring.
         const ring = model.ring;
-        if (ring) ring.visible = false;
-        model.halo.material = new THREE.MeshLambertMaterial({ color: 0xfff0b0, emissive: 0xffc040, emissiveIntensity: 1.4, flatShading: true });
-        model.glow.material = new THREE.MeshLambertMaterial({ color: 0xd8ffe8, emissive: 0x5fe3a4, emissiveIntensity: 1.5, flatShading: true });
+        if (ring) {
+          (ring.material as THREE.MeshBasicMaterial).color.setHex(0xffd36b);
+          ring.scale.setScalar(1.18);
+        }
+        (model.halo.material as THREE.Material).dispose();
+        model.halo.material = new THREE.MeshLambertMaterial({ color: 0xfff0b0, emissive: 0xffc246, emissiveIntensity: 1.5, flatShading: true });
+        (model.glow.material as THREE.Material).dispose();
+        model.glow.material = new THREE.MeshLambertMaterial({ color: 0xe8fff4, emissive: 0x6fe8b0, emissiveIntensity: 1.6, flatShading: true });
+        for (const sm of model.stoneMats) {
+          sm.emissive.setHex(0xffb347);
+          sm.emissiveIntensity = 0.14;
+        }
+        model.lightMat.color.setHex(0xf6e8c8);
+        model.lightMat.emissive.setHex(0xffc860);
+        model.lightMat.emissiveIntensity = 0.34;
+        e.wake = burst ? 1 : 0;
       };
       this.pois.push(e);
     }
@@ -757,9 +778,13 @@ export class WorldView {
       if (poi.kind === 'statue') show = rev;
       else if (poi.kind === 'portal') show = rev && prog.bossDefeated;
       else show = rev && !prog.collected[poi.key];
-      if (poi.kind === 'statue' && prog.collected.statue && !poi.awake) {
-        poi.awake = true;
-        poi.awaken?.();
+      if (poi.kind === 'statue') {
+        // The first sync only restores a statue that was already awake; later changes play the burst.
+        if (prog.collected.statue && !poi.awake) {
+          poi.awake = true;
+          poi.awaken?.(!!poi.primed);
+        }
+        poi.primed = true;
       }
       if (show && !poi.shown) {
         poi.shown = true;
@@ -802,9 +827,10 @@ export class WorldView {
   }
 
   private resetTrail(): void {
-    this.trail = Array.from({ length: 28 }, (_, i) => new THREE.Vector3(this.heroPos.x, 0, this.heroPos.z + i * 0.14));
+    // Trail points are spaced 0.06 units apart; followers sit 13 points (~0.8 tile) apart.
+    this.trail = Array.from({ length: TRAIL_LEN }, (_, i) => new THREE.Vector3(this.heroPos.x, 0, this.heroPos.z + i * TRAIL_STEP));
     for (let i = 0; i < this.comps.length; i++) {
-      const t = this.trail[Math.min(this.trail.length - 1, (i + 1) * 7)];
+      const t = this.trail[Math.min(this.trail.length - 1, (i + 1) * FOLLOW_GAP)];
       this.comps[i].group.position.set(t.x, 0, t.z);
     }
   }
@@ -850,8 +876,8 @@ export class WorldView {
     this.after = null;
     if (!a) return;
     const rid = this.regionId;
-    if (a.type === 'boss') actions.startBattle(rid, 5);
-    else actions.startBattle(rid, this.region.spawns[a.idx].stage, { spawnIdx: a.idx });
+    if (a.type === 'boss') actions.startBattle(rid, 5, { fromWorld: true });
+    else actions.startBattle(rid, this.region.spawns[a.idx].stage, { spawnIdx: a.idx, fromWorld: true });
   }
 
   private clickTile(x: number, y: number): void {
@@ -985,13 +1011,13 @@ export class WorldView {
 
     // Trail for the companions.
     const last = this.trail[0];
-    if (!last || Math.hypot(this.heroPos.x - last.x, this.heroPos.z - last.z) > 0.06) {
+    if (!last || Math.hypot(this.heroPos.x - last.x, this.heroPos.z - last.z) > TRAIL_STEP) {
       this.trail.unshift(new THREE.Vector3(this.heroPos.x, 0, this.heroPos.z));
-      if (this.trail.length > 32) this.trail.pop();
+      if (this.trail.length > TRAIL_LEN) this.trail.pop();
     }
     for (let i = 0; i < this.comps.length; i++) {
       const c = this.comps[i];
-      const t = this.trail[Math.min(this.trail.length - 1, (i + 1) * 7)];
+      const t = this.trail[Math.min(this.trail.length - 1, (i + 1) * FOLLOW_GAP)];
       const g = c.group;
       const dx = t.x - g.position.x;
       const dz = t.z - g.position.z;
@@ -1034,9 +1060,32 @@ export class WorldView {
       const m = poi.model;
       if (m.spin) m.spin.rotation.y = t * 1.8;
       if (m.float) m.float.position.y = (m.baseFloatY ?? 0.7) + Math.sin(t * 2.2) * 0.07;
-      if (m.ring) {
-        const mat = m.ring.material as THREE.MeshBasicMaterial;
-        mat.opacity = (poi.kind === 'statue' ? 0.5 : 0.62) + Math.sin(t * 2.8 + poi.tile.x) * 0.16;
+      if (poi.kind === 'statue') {
+        if (m.ring) {
+          const mat = m.ring.material as THREE.MeshBasicMaterial;
+          mat.opacity = poi.awake ? 0.42 + Math.sin(t * 2.6) * 0.14 : 0.52 + Math.sin(t * 2.8 + poi.tile.x) * 0.14;
+        }
+        if (poi.awake && m.halo) m.halo.scale.setScalar(1 + Math.sin(t * 2.4) * 0.06);
+        if (poi.wake !== undefined && poi.wake > 0) {
+          poi.wake = Math.max(0, poi.wake - dt / 1.6);
+          const k = 1 - poi.wake;
+          if (m.aura) {
+            m.aura.visible = true;
+            (m.aura.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k) * (1 - k);
+            m.aura.scale.setScalar(0.5 + k * 3.0);
+          }
+          if (m.beam) {
+            m.beam.visible = true;
+            (m.beam.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k) * (0.55 + 0.45 * Math.sin(Math.min(1, k * 1.5) * Math.PI));
+            m.beam.scale.set(1.05 - k * 0.35, 0.3 + k * 0.9, 1.05 - k * 0.35);
+          }
+          if (poi.wake <= 0) {
+            if (m.aura) m.aura.visible = false;
+            if (m.beam) m.beam.visible = false;
+          }
+        }
+      } else if (m.ring) {
+        (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.62 + Math.sin(t * 2.8 + poi.tile.x) * 0.16;
       }
       if (poi.alert) {
         poi.alert.sprite.position.y = poi.alert.baseY + Math.sin(t * 2.6) * 0.08;

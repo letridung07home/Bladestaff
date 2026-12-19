@@ -221,7 +221,7 @@ function BattleArena() {
       <div className="arena-shade" />
 
       <div className="battle-top">
-        <button className="icon-btn round" onClick={actions.returnFromBattle} title="Retreat to stage select" aria-label="Retreat">
+        <button className="icon-btn round" onClick={actions.returnFromBattle} title={s.battleFromWorld ? 'Retreat to the world map' : 'Retreat to stage select'} aria-label="Retreat">
           <Icon name="close" size={17} />
         </button>
         <div className="battle-title">
