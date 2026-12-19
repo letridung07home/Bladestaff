@@ -69,6 +69,8 @@ export interface GameState {
   heroTab: HeroTab;
   battle: BattleState | null;
   pendingSpawn: PendingSpawn | null;
+  /** True while a battle that started on the world map is running; Return then goes back to the world. */
+  battleFromWorld: boolean;
   autoRepeat: boolean;
   toasts: Toast[];
   dialogue: DialogueState | null;
@@ -116,6 +118,7 @@ function freshState(loadedPlayer: PlayerState | null, savedAt: number): GameStat
     heroTab: 'overview',
     battle: null,
     pendingSpawn: null,
+    battleFromWorld: false,
     autoRepeat: true,
     toasts: [],
     dialogue: null,
@@ -330,6 +333,7 @@ export const actions = {
       screen: 'world',
       battle: null,
       pendingSpawn: null,
+      battleFromWorld: false,
       welcome,
       dialogue: null,
       regionClear: null,
@@ -351,7 +355,7 @@ export const actions = {
 
   go(screen: Screen) {
     if (state.screen === screen && !state.battle) return;
-    setUi({ screen, battle: screen === 'battle' ? state.battle : null, pendingSpawn: null, regionClear: null });
+    setUi({ screen, battle: screen === 'battle' ? state.battle : null, pendingSpawn: null, regionClear: null, battleFromWorld: false });
   },
 
   setHeroTab(tab: HeroTab) {
@@ -459,7 +463,7 @@ export const actions = {
     commit(draft, extra);
   },
 
-  startBattle(regionId: string, stageIdx: number, opts?: { spawnIdx?: number }) {
+  startBattle(regionId: string, stageIdx: number, opts?: { spawnIdx?: number; fromWorld?: boolean }) {
     const p = state.player;
     if (!p) return;
     const region = REGION_MAP[regionId];
@@ -476,6 +480,8 @@ export const actions = {
       regionClear: null,
       pendingSpawn:
         opts?.spawnIdx !== undefined ? { regionId, spawnIdx: opts.spawnIdx } : null,
+      // Retry, Next Stage and auto-repeat inherit the origin; hub clicks start with false.
+      battleFromWorld: opts?.fromWorld ?? state.battleFromWorld,
     });
   },
 
@@ -501,7 +507,14 @@ export const actions = {
   },
 
   returnFromBattle() {
-    setUi({ battle: null, pendingSpawn: null, regionClear: null });
+    const backToWorld = state.battleFromWorld;
+    setUi({
+      battle: null,
+      pendingSpawn: null,
+      regionClear: null,
+      battleFromWorld: false,
+      ...(backToWorld ? { screen: 'world' as Screen } : {}),
+    });
   },
 
   setSpeed(speed: number) {
@@ -563,6 +576,7 @@ export const actions = {
         regionClear: null,
         battle: null,
         pendingSpawn: null,
+        battleFromWorld: false,
         screen: 'world',
         toasts: withToasts(state.toasts, [mkToast(`Welcome to ${region.name}!`, 'portal', 'violet', 3600)]),
       });
