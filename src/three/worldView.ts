@@ -566,10 +566,8 @@ export class WorldView {
         model.halo.material = new THREE.MeshLambertMaterial({ color: 0xfff0b0, emissive: 0xffc246, emissiveIntensity: 1.5, flatShading: true });
         (model.glow.material as THREE.Material).dispose();
         model.glow.material = new THREE.MeshLambertMaterial({ color: 0xe8fff4, emissive: 0x6fe8b0, emissiveIntensity: 1.6, flatShading: true });
-        for (const sm of model.stoneMats) {
-          sm.emissive.setHex(0xffb347);
-          sm.emissiveIntensity = 0.14;
-        }
+        model.stoneMat.emissive.setHex(0xffb347);
+        model.stoneMat.emissiveIntensity = 0.14;
         model.lightMat.color.setHex(0xf6e8c8);
         model.lightMat.emissive.setHex(0xffc860);
         model.lightMat.emissiveIntensity = 0.34;
@@ -1066,8 +1064,9 @@ export class WorldView {
           mat.opacity = poi.awake ? 0.42 + Math.sin(t * 2.6) * 0.14 : 0.52 + Math.sin(t * 2.8 + poi.tile.x) * 0.14;
         }
         if (poi.awake && m.halo) m.halo.scale.setScalar(1 + Math.sin(t * 2.4) * 0.06);
-        if (poi.wake !== undefined && poi.wake > 0) {
-          poi.wake = Math.max(0, poi.wake - dt / 1.6);
+        const wake = poi.wake ?? 0;
+        if (wake > 0) {
+          poi.wake = Math.max(0, wake - dt / 1.6);
           const k = 1 - poi.wake;
           if (m.aura) {
             m.aura.visible = true;

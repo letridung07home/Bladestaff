@@ -663,6 +663,12 @@ p {
   pointer-events: none;
 }
 
+/* In the 3D world the region HUD fills the top, so toasts show just above the joystick instead. */
+.app-frame:has(.world3d) .toasts {
+  top: auto;
+  bottom: calc(200px + env(safe-area-inset-bottom));
+}
+
 .toast {
   display: inline-flex;
   align-items: center;
@@ -4368,6 +4374,10 @@ p {
 
   .world3d-hint {
     display: none;
+  }
+
+  .app-frame:has(.world3d) .toasts {
+    bottom: calc(168px + env(safe-area-inset-bottom));
   }
 }
 
