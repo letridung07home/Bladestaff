@@ -286,7 +286,7 @@ const HELP_ROWS: { icon: 'map' | 'compass' | 'battle' | 'crown' | 'summon' | 'id
   {
     icon: 'map',
     title: 'Walk the world',
-    text: 'Tap the ground to walk, hold the joystick, or use WASD / arrow keys. Drag on the scene to turn the camera. Fog lifts around you as you explore, and monsters start a battle when you reach them.',
+    text: 'Tap the ground to walk, hold the joystick, or use WASD / arrow keys. Drag on the scene to pan the camera. Fog lifts around you as you explore, and monsters start a battle when you reach them.',
   },
   {
     icon: 'compass',
@@ -295,8 +295,8 @@ const HELP_ROWS: { icon: 'map' | 'compass' | 'battle' | 'crown' | 'summon' | 'id
   },
   {
     icon: 'battle',
-    title: 'Auto-battles in 3D',
-    text: 'Your party moves and attacks on its own in a 3D arena. Tap a skill button (or keys 1–4) to cast it early, and tap the ULT button (or Q) when it is charged. Stages can auto-repeat.',
+    title: 'Auto-battles in 2D',
+    text: 'Your party moves and attacks on its own in a painted 2D arena. Tap a skill button (or keys 1–4) to cast it early, and tap the ULT button (or Q) when it is charged. Stages can auto-repeat.',
   },
   {
     icon: 'crown',

@@ -8,15 +8,16 @@ Bladestaff uses one original visual language: **bright high-fantasy anime with c
 - **Characters**: chibi proportions, 2 to 2.5 heads tall. Large expressive eyes with bright highlights, small nose and mouth, clear brows, chunky readable silhouettes. Hair and cloth use clean, bold shapes.
 - **Shading**: crisp cel shading with two tones plus a warm rim light. Avoid soft airbrush rendering and photo-realism.
 - **Lines**: deep warm plum or navy lineart, never pure black. Clean and confident.
-- **2D backgrounds**: rich painterly environments with simplified shapes that match the low-poly 3D scenes. Use layered depth, glowing accents and clear focal points.
-- **3D scenes**: low-poly geometry with cel-like flat materials, strong local color, clean silhouettes, warm rim/sun light and colored ground bounce. No checkerboard primitives on an empty field.
-- **UI**: dark-navy cards, gold and violet accents, Cinzel headings, Nunito body text. Illustration sits inside frames or behind clear safe areas, never under body copy.
+- **2D backgrounds**: rich painterly environments with simplified shapes, layered depth, glowing accents and clear focal points. The game world and battle arenas are 2D painted scenes, never 3D renders.
+- **2D scenes**: the world is a floating-island diorama with painted sky, clouds and far isles. The battle arena is a stone courtyard with pillars, banners, flowers and a grand region centrepiece behind the wall. Use soft gradients, clean outlines and warm rim/sun light. No flat checkerboard fields.
+- **UI**: light, bright and airy — cream and parchment cards, sky-blue and gold accents, deep-plum ink text, Cinzel headings, Nunito body text. Illustration sits inside rounded frames with soft borders and warm shadows, never under body copy.
 
 ## 2. Palette
 
 | Role | Colors |
 | --- | --- |
-| Deep navy (UI and outlines) | `#080a1a`, `#0f1330`, `#1a2048` |
+| Deep plum ink (text and outlines) | `#3b3352`, `#4a3f66`, `#2c2444` |
+| Cream and parchment (UI surfaces) | `#fffdf8`, `#fdf3e2`, `#f1e3cb`, `#ecd9ba` |
 | Gold (royal accent) | `#ffd36b`, `#ffb347`, `#d98f2b` |
 | Violet (arcane accent) | `#a78bfa`, `#7459ee`, `#5c41d6` |
 | Sky and water | `#62b8ff`, `#7be3ff`, `#2b6fb8` |
@@ -69,7 +70,7 @@ Bladestaff uses one original visual language: **bright high-fantasy anime with c
 
 Use this template for every generated 2D illustration. Replace the bracketed parts. Never request text, letters, logos, UI, borders or watermarks.
 
-> Original bright high-fantasy anime illustration, chibi storybook style, [SUBJECT AND ACTION], crisp cel shading with two tones and warm golden rim light, clean deep-plum lineart, saturated jewel colors, expressive large eyes, [CHARACTER/SILHOUETTE DETAILS]. [REGION/ENVIRONMENT DETAILS]. [COMPOSITION AND SAFE AREA]. Painterly background with simplified shapes that match low-poly 3D diorama scenes, strong focal point, no text, no letters, no logo, no watermark, no border, no UI.
+> Original bright high-fantasy anime illustration, chibi storybook style, [SUBJECT AND ACTION], crisp cel shading with two tones and warm golden rim light, clean deep-plum lineart, saturated jewel colors, expressive large eyes, [CHARACTER/SILHOUETTE DETAILS]. [REGION/ENVIRONMENT DETAILS]. [COMPOSITION AND SAFE AREA]. Painterly background with simplified shapes that match cozy 2D floating-island dioramas, strong focal point, no text, no letters, no logo, no watermark, no border, no UI.
 
 ### Negative prompt line (append to every prompt)
 > no text, no letters, no logo, no watermark, no UI, no frame, no photorealism, no 3D render, no extra fingers, no cropped heads.
@@ -78,7 +79,7 @@ Use this template for every generated 2D illustration. Replace the bracketed par
 
 - Format: WebP, quality 80–84, sRGB.
 - Title key art: 3:4 portrait, 900×1200, no baked-in title.
-- Region banners: 16:9, 960×540, focal subject at center-right so the left side can hold a dark gradient and title copy.
+- Region banners: 16:9, 960×540, focal subject at center-right so the left side can hold a soft light gradient and title copy.
 - Character portraits: 3:4, 540×720, head and upper torso centered, warm background that matches the character's region.
 - Class illustrations: 3:4, 600×800, full chibi figure in a readable action pose.
 - Idle Home cutaway: 4:3, 960×720, warm open-roof camp with four readable stations: bed, supply cart, goddess statues and vendor booth.

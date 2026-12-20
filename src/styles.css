@@ -663,7 +663,7 @@ p {
   pointer-events: none;
 }
 
-/* In the 3D world the region HUD fills the top, so toasts show just above the joystick instead. */
+/* In the world scene the region HUD fills the top, so toasts show just above the joystick instead. */
 .app-frame:has(.world3d) .toasts {
   top: auto;
   bottom: calc(200px + env(safe-area-inset-bottom));
@@ -1774,7 +1774,7 @@ p {
   background: #5ee6b0;
 }
 
-/* ---------- World screen (3D) ---------- */
+/* ---------- World screen canvas + HUD ---------- */
 
 .world3d {
   position: absolute;
@@ -2466,7 +2466,7 @@ p {
   gap: 4px;
 }
 
-/* ---------- Battle stage (3D) ---------- */
+/* ---------- Battle stage canvas + plates ---------- */
 
 .battle3d-wrap {
   position: relative;
