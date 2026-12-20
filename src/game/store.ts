@@ -86,18 +86,18 @@ export interface GameState {
 const INTRO_LINES: DialogueLine[] = [
   {
     speaker: 'Aria',
-    portrait: '/art/aria.png',
+    portrait: '/art/aria.webp',
     text: "You're awake! The fog took you from your world and dropped you in Kanstein.",
   },
   {
     speaker: 'Lyra',
-    portrait: '/art/lyra.png',
+    portrait: '/art/lyra.webp',
     text: 'Chaos is spreading from the Hieromons. Only the Chosen Adventurer can push it back.',
   },
-  { speaker: 'Aria', portrait: '/art/aria.png', text: "Stay close. I'm Aria, the Sword Twin." },
+  { speaker: 'Aria', portrait: '/art/aria.webp', text: "Stay close. I'm Aria, the Sword Twin." },
   {
     speaker: 'Lyra',
-    portrait: '/art/lyra.png',
+    portrait: '/art/lyra.webp',
     text: "And I'm Lyra, the Staff Twin. Explore, grow stronger, and we'll free Kanstein together.",
   },
 ];

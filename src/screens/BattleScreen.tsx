@@ -333,6 +333,9 @@ function BattleArena() {
             {b.status === 'won' ? (
               <>
                 <div className="result-burst" aria-hidden="true" />
+                <div className="result-art" aria-hidden="true">
+                  <img src="/art/victory.webp" alt="" />
+                </div>
                 <div className="kicker center">{b.isBoss ? 'Hieromon Defeated' : 'Victory'}</div>
                 <h2 className="result-title">{b.isBoss ? `${region.boss.name} Falls!` : 'Stage Clear!'}</h2>
                 {b.rewards && (

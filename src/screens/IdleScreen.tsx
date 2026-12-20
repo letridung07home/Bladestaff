@@ -1,4 +1,4 @@
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
 import {
   EXPLORE_BONUS_MAX,
   IDLE_CAP_SECONDS,
@@ -14,6 +14,23 @@ import { actions, useGame } from '../game/store';
 import { REGIONS } from '../game/world';
 import { fmt, fmtDuration } from '../ui';
 
+interface Hotspot {
+  id: string;
+  label: string;
+  icon: IconName;
+  left: string;
+  top: string;
+  target: string;
+}
+
+// Percent positions line up with the bed, cart, statues and vendor stall in idle-home.webp.
+const HOTSPOTS: Hotspot[] = [
+  { id: 'bed', label: 'Bed', icon: 'idle', left: '21%', top: '48%', target: 'idle-storage' },
+  { id: 'cart', label: 'Cart', icon: 'chest', left: '38%', top: '35%', target: 'idle-storage' },
+  { id: 'statues', label: 'Statues', icon: 'statue', left: '62%', top: '39%', target: 'idle-statues' },
+  { id: 'vendor', label: 'Vendor', icon: 'merchant', left: '82%', top: '52%', target: 'idle-merchant' },
+];
+
 export function IdleScreen() {
   const s = useGame();
   const p = s.player!;
@@ -26,6 +43,12 @@ export function IdleScreen() {
   const statBonus = Math.round(p.statues.length * STATUE_STAT_BONUS * 100);
   const explorePct = totalExplorePct(p);
   const exploreBonus = Math.round(explorePct * EXPLORE_BONUS_MAX * 100);
+
+  const jumpTo = (id: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="screen-scroll idle-screen">
@@ -40,7 +63,31 @@ export function IdleScreen() {
         </div>
       </div>
 
-      <section className="card idle-card">
+      <section className="card idle-home-card">
+        <div className="idle-home-art" style={{ backgroundImage: "url('/art/idle-home.webp')" }}>
+          <div className="idle-home-shade" />
+          {HOTSPOTS.map((h) => (
+            <button
+              key={h.id}
+              className={`idle-spot spot-${h.id}`}
+              style={{ left: h.left, top: h.top }}
+              onClick={() => jumpTo(h.target)}
+              aria-label={`Jump to ${h.label}`}
+            >
+              <span className="idle-spot-pin">
+                <Icon name={h.icon} size={11} />
+              </span>
+              <span className="idle-spot-label">{h.label}</span>
+            </button>
+          ))}
+          <div className="idle-home-caption">
+            <b>Your Camp</b>
+            <span>Tap a spot to jump to its station</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="card idle-card idle-jump" id="idle-storage">
         <div className="idle-top">
           <span className="idle-emblem">
             <Icon name="idle" size={24} />
@@ -86,7 +133,7 @@ export function IdleScreen() {
         </p>
       </section>
 
-      <section className="card">
+      <section className="card idle-jump" id="idle-merchant">
         <div className="card-head">
           <h3>Traveling Merchant</h3>
           {m ? <span className="badge badge-gold">Visiting</span> : <span className="muted small">Rest to meet them</span>}
@@ -139,7 +186,7 @@ export function IdleScreen() {
         )}
       </section>
 
-      <section className="card">
+      <section className="card idle-jump" id="idle-statues">
         <div className="card-head">
           <h3>Goddess Statues</h3>
           <span className="muted small">

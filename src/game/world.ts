@@ -9,7 +9,7 @@ export const REGIONS: RegionDef[] = [
     name: 'Verdantglade',
     epithet: 'Cradle of the Auroradrasil',
     desc: 'Dense woodland around the glowing world tree, with the village of Drasilgard at its roots.',
-    art: '/art/verdantglade.png',
+    art: '/art/verdantglade.webp',
     recLevel: [1, 5],
     element: 'earth',
     map: [
@@ -80,7 +80,7 @@ export const REGIONS: RegionDef[] = [
     name: 'Cinder Ridge',
     epithet: 'Steel and Instinct',
     desc: 'Towering peaks and endless sand, where Fortburg stands as the last bastion of life.',
-    art: '/art/cinder.png',
+    art: '/art/cinder.webp',
     recLevel: [6, 10],
     element: 'fire',
     map: [
@@ -152,7 +152,7 @@ export const REGIONS: RegionDef[] = [
     name: 'Aqualis',
     epithet: 'The Ocean Realm',
     desc: 'Mist-shrouded waters of the Merean, where lanterns drift and yokai whisper in the fog.',
-    art: '/art/aqualis.png',
+    art: '/art/aqualis.webp',
     recLevel: [11, 16],
     element: 'water',
     map: [
@@ -225,7 +225,7 @@ export const REGIONS: RegionDef[] = [
     name: 'Loong Haven',
     epithet: 'Ruins of Bronze',
     desc: 'Ancient bronze ruins and floating islands, watched over by a slumbering dragon.',
-    art: '/art/loong.png',
+    art: '/art/loong.webp',
     recLevel: [17, 24],
     element: 'light',
     map: [

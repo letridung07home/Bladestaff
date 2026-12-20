@@ -55,17 +55,28 @@ export interface BattleUnit {
   alive: boolean;
   hitFlash: number;
   castFlash: number;
+  /** Presentation-only pose trigger; combat logic never reads these. */
+  pose?: 'attack' | 'cast' | 'hit' | 'death' | 'victory';
+  poseSeq?: number;
   slotSkills: (BattleSkill | null)[];
   mobSkills: MobSkillDef[];
   attackPower: number;
   attackName: string;
 }
 
+export type FxVfxKind = 'spark' | 'slash' | 'bolt' | 'explosion' | 'heal' | 'shield' | 'stun' | 'chain' | 'cast' | 'death';
+
 export interface FxItem {
   id: number;
-  kind: 'text' | 'burst';
+  kind: 'text' | 'burst' | 'vfx';
   x: number;
   y: number;
+  /** Presentation-only: source tile of the effect and visual classification. */
+  sx?: number;
+  sy?: number;
+  vfx?: FxVfxKind;
+  element?: Element;
+  radius?: number;
   text?: string;
   color?: string;
   ttl: number;
@@ -460,9 +471,53 @@ function addBurstFx(s: BattleState, x: number, y: number, color: string, big = f
   if (s.fx.length > 90) s.fx.shift();
 }
 
+function addVfx(
+  s: BattleState,
+  vfx: FxVfxKind,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  color: string,
+  opts: { big?: boolean; element?: Element; radius?: number; ttl?: number } = {},
+) {
+  const baseTtl: Record<FxVfxKind, number> = {
+    spark: 0.3,
+    slash: 0.42,
+    bolt: 0.36,
+    explosion: 0.64,
+    heal: 0.95,
+    shield: 0.95,
+    stun: 0.9,
+    chain: 0.46,
+    cast: 0.55,
+    death: 0.72,
+  };
+  const ttl = opts.ttl ?? baseTtl[vfx];
+  s.fx.push({
+    id: ++s.fxSeq,
+    kind: 'vfx',
+    vfx,
+    x: tx,
+    y: ty,
+    sx,
+    sy,
+    color,
+    element: opts.element,
+    radius: opts.radius,
+    big: opts.big,
+    ttl,
+    maxTtl: ttl,
+  });
+  if (s.fx.length > 120) s.fx.shift();
+}
+
 function addCastFx(s: BattleState, u: BattleUnit, name: string, icon: IconName, element?: Element | null) {
   const color = element ? ELEMENT_INFO[element].color : '#ffe6a8';
   addTextFx(s, u.x, u.y - 0.32, name, color, { icon, duration: 1.05 });
+  u.pose = 'cast';
+  u.poseSeq = (u.poseSeq ?? 0) + 1;
+  addVfx(s, 'cast', u.x, u.y, u.x, u.y, color, { element: element ?? undefined, radius: u.boss ? 1.3 : 0.8, big: !!u.boss });
 }
 
 function occupied(s: BattleState, x: number, y: number): boolean {
@@ -533,6 +588,8 @@ function dealDamage(
   }
   tgt.hp = Math.max(0, tgt.hp - dmg);
   tgt.hitFlash = 0.24;
+  tgt.pose = 'hit';
+  tgt.poseSeq = (tgt.poseSeq ?? 0) + 1;
 
   if (src.team === 'ally') {
     src.ult = Math.min(100, src.ult + (src.hero ? 9 : 12));
@@ -549,10 +606,14 @@ function dealDamage(
     else if (eff > 1) color = '#8dffb0';
     else if (eff < 1) color = '#b9c2e0';
     addTextFx(s, tgt.x, tgt.y - 0.1, crit ? `${dmg}!` : `${dmg}`, color, { duration: 0.9, big: crit });
+    addVfx(s, 'spark', src.x, src.y, tgt.x, tgt.y, src.team === 'enemy' ? '#ff8a7a' : crit ? '#ffd45e' : eff > 1 ? '#8dffb0' : '#fff2c0', { big: crit });
   }
   if (tgt.hp <= 0) {
     tgt.alive = false;
     tgt.shield = 0;
+    tgt.pose = 'death';
+    tgt.poseSeq = (tgt.poseSeq ?? 0) + 1;
+    addVfx(s, 'death', src.x, src.y, tgt.x, tgt.y, '#ffd36b', { big: !!tgt.boss });
     addBurstFx(s, tgt.x, tgt.y, '#ffd36b', false);
   }
   return dmg;
@@ -564,6 +625,7 @@ function healUnit(s: BattleState, tgt: BattleUnit, amount: number): number {
   if (amt <= 0) return 0;
   tgt.hp += amt;
   addTextFx(s, tgt.x, tgt.y - 0.12, `+${amt}`, '#7dffb2', { duration: 0.9 });
+  addVfx(s, 'heal', tgt.x, tgt.y, tgt.x, tgt.y, '#7dffb2');
   return amt;
 }
 
@@ -572,6 +634,7 @@ function shieldUnit(s: BattleState, tgt: BattleUnit, amount: number) {
   const amt = Math.max(1, Math.round(amount));
   tgt.shield = Math.min(Math.round(tgt.maxHp * 1.5), tgt.shield + amt);
   addTextFx(s, tgt.x + 0.1, tgt.y - 0.18, `+${amt}`, '#8fd3ff', { duration: 0.85 });
+  addVfx(s, 'shield', tgt.x, tgt.y, tgt.x, tgt.y, '#8fd3ff');
 }
 
 function buffTeam(s: BattleState, u: BattleUnit, atkPct: number, dur: number) {
@@ -614,6 +677,11 @@ function basicAndMove(s: BattleState, u: BattleUnit) {
     if (u.attackTimer <= 0) {
       const element: Element = u.hero ? 'light' : u.element;
       dealDamage(s, u, target, u.attackPower, element);
+      u.pose = 'attack';
+      u.poseSeq = (u.poseSeq ?? 0) + 1;
+      const atkColor = u.team === 'enemy' ? '#ff9a8a' : u.hero ? '#ffe6a8' : u.color;
+      if (d > 1) addVfx(s, 'bolt', u.x, u.y, target.x, target.y, atkColor, { element });
+      else addVfx(s, 'slash', u.x, u.y, target.x, target.y, atkColor, { element });
       addBurstFx(s, target.x, target.y, u.hero ? '#ffe6a8' : u.color, false);
       u.attackTimer = attackInterval(u);
     }
@@ -642,6 +710,7 @@ export function heroCastSkill(s: BattleState, hero: BattleUnit, idx: number, man
       const hurt = allies.filter((a) => a.hp < a.maxHp);
       if (hurt.length === 0) return false;
       for (const a of hurt) healUnit(s, a, hero.atk * power * 2.2);
+      addVfx(s, 'heal', hero.x, hero.y, hero.x, hero.y, '#7dffb2', { big: true, radius: 2.4 });
       addBurstFx(s, hero.x, hero.y, '#7dffb2', true);
       cast = true;
     } else {
@@ -661,6 +730,7 @@ export function heroCastSkill(s: BattleState, hero: BattleUnit, idx: number, man
     hero.buffAtk = Math.max(hero.buffAtk, def.buffAtk ?? 0.2);
     hero.buffTimer = Math.max(hero.buffTimer, def.buffDur ?? 6);
     addTextFx(s, hero.x, hero.y - 0.25, 'ATK UP', '#ffd45e', { duration: 0.9 });
+    addVfx(s, 'cast', hero.x, hero.y, hero.x, hero.y, '#ffd45e', { radius: 1.6, element: 'light' });
     cast = true;
   } else {
     if (enemies.length === 0) return false;
@@ -672,8 +742,10 @@ export function heroCastSkill(s: BattleState, hero: BattleUnit, idx: number, man
         if (def.stun && e.alive) {
           e.stun = Math.max(e.stun, def.stun);
           addTextFx(s, e.x, e.y - 0.3, 'STUN', '#ffe17a', { duration: 0.85 });
+          addVfx(s, 'stun', e.x, e.y, e.x, e.y, '#ffe17a');
         }
       }
+      addVfx(s, 'explosion', hero.x, hero.y, cx, cy, ELEMENT_INFO[def.element].color, { big: true, radius: 2.6, element: def.element });
       addBurstFx(s, cx, cy, ELEMENT_INFO[def.element].color, true);
       cast = true;
     } else {
@@ -699,7 +771,16 @@ export function heroCastSkill(s: BattleState, hero: BattleUnit, idx: number, man
         if (def.stun && t.alive) {
           t.stun = Math.max(t.stun, def.stun);
           addTextFx(s, t.x, t.y - 0.3, 'STUN', '#ffe17a', { duration: 0.85 });
+          addVfx(s, 'stun', t.x, t.y, t.x, t.y, '#ffe17a');
         }
+      }
+      const ecol = ELEMENT_INFO[def.element].color;
+      if (def.targeting === 'chain') {
+        for (const t of targets) addVfx(s, 'chain', hero.x, hero.y, t.x, t.y, ecol, { big: def.type !== 'attack', element: def.element });
+      } else if (def.targeting === 'aoe') {
+        addVfx(s, 'explosion', hero.x, hero.y, primary.x, primary.y, ecol, { big: def.type !== 'attack', radius: 1.45, element: def.element });
+      } else {
+        addVfx(s, 'slash', hero.x, hero.y, primary.x, primary.y, ecol, { big: def.type !== 'attack', element: def.element });
       }
       addBurstFx(s, primary.x, primary.y, ELEMENT_INFO[def.element].color, def.targeting !== 'single');
       cast = true;
@@ -724,10 +805,14 @@ export function heroCastUlt(s: BattleState, hero: BattleUnit): boolean {
   for (const e of enemies) {
     dealDamage(s, hero, e, meta.power, meta.element);
   }
-  addBurstFx(s, cx, cy, ELEMENT_INFO[meta.element].color, true);
+  const ultColor = ELEMENT_INFO[meta.element].color;
+  addVfx(s, 'explosion', hero.x, hero.y, cx, cy, ultColor, { big: true, radius: 3.0, element: meta.element });
+  addBurstFx(s, cx, cy, ultColor, true);
   if (s.heroClass === 'sword') {
+    addVfx(s, 'slash', hero.x, hero.y, cx, cy, ultColor, { big: true, element: meta.element });
     shieldUnit(s, hero, hero.maxHp * 0.2);
   } else {
+    addVfx(s, 'heal', hero.x, hero.y, hero.x, hero.y, '#7dffb2', { big: true, radius: 2.6 });
     for (const a of livingAllies(s, hero)) healUnit(s, a, a.maxHp * 0.2);
   }
   hero.ult = 0;
@@ -762,14 +847,17 @@ function companionSkill(s: BattleState, u: BattleUnit, def: CompanionDef): boole
   } else if (sk.kind === 'buffTeam') {
     buffTeam(s, u, 0.25, 6);
     addTextFx(s, u.x, u.y - 0.28, 'ATK UP', '#ffd45e', { duration: 0.9 });
+    addVfx(s, 'cast', u.x, u.y, u.x, u.y, '#ffd45e', { radius: 1.8, element: sk.element });
   } else {
     const enemies = livingFoes(s, u);
     if (enemies.length === 0) return false;
+    const ecol = ELEMENT_INFO[sk.element].color;
     if (sk.kind === 'all') {
       const cx = Math.round(enemies.reduce((a, e) => a + e.x, 0) / enemies.length);
       const cy = Math.round(enemies.reduce((a, e) => a + e.y, 0) / enemies.length);
       for (const e of enemies) dealDamage(s, u, e, sk.power, sk.element);
-      addBurstFx(s, cx, cy, ELEMENT_INFO[sk.element].color, true);
+      addVfx(s, 'explosion', u.x, u.y, cx, cy, ecol, { big: true, radius: 2.5, element: sk.element });
+      addBurstFx(s, cx, cy, ecol, true);
     } else {
       const primary = bestFoeInRange(s, u, sk.range, sk.element);
       if (!primary) return false;
@@ -778,7 +866,9 @@ function companionSkill(s: BattleState, u: BattleUnit, def: CompanionDef): boole
           ? enemies.filter((e) => Math.abs(e.x - primary.x) <= 1 && Math.abs(e.y - primary.y) <= 1)
           : [primary];
       for (const t of targets) dealDamage(s, u, t, sk.power, sk.element);
-      addBurstFx(s, primary.x, primary.y, ELEMENT_INFO[sk.element].color, sk.kind === 'aoe');
+      if (sk.kind === 'aoe') addVfx(s, 'explosion', u.x, u.y, primary.x, primary.y, ecol, { radius: 1.45, element: sk.element });
+      else addVfx(s, 'bolt', u.x, u.y, primary.x, primary.y, ecol, { element: sk.element, big: sk.power >= 2.2 });
+      addBurstFx(s, primary.x, primary.y, ecol, sk.kind === 'aoe');
     }
   }
   u.castFlash = 0.45;
@@ -799,23 +889,29 @@ function companionUlt(s: BattleState, u: BattleUnit, def: CompanionDef): boolean
       }
     }
     if (!any) return false;
+    addVfx(s, 'heal', u.x, u.y, u.x, u.y, '#7dffb2', { big: true, radius: 2.6, element: ult.element });
   } else if (ult.kind === 'shieldTeam') {
     for (const a of livingAllies(s, u)) shieldUnit(s, a, u.atk * ult.power * 2.0);
   } else if (ult.kind === 'buffTeam') {
     buffTeam(s, u, 0.3, 7);
     addTextFx(s, u.x, u.y - 0.28, 'ATK UP', '#ffd45e', { duration: 0.9 });
+    addVfx(s, 'cast', u.x, u.y, u.x, u.y, '#ffd45e', { big: true, radius: 2.0, element: ult.element });
   } else {
     if (enemies.length === 0) return false;
+    const ecol = ELEMENT_INFO[ult.element].color;
     if (ult.kind === 'single') {
       const target = bestFoeInRange(s, u, 0, ult.element);
       if (!target) return false;
       dealDamage(s, u, target, ult.power, ult.element);
-      addBurstFx(s, target.x, target.y, ELEMENT_INFO[ult.element].color, true);
+      addVfx(s, 'bolt', u.x, u.y, target.x, target.y, ecol, { big: true, element: ult.element });
+      addVfx(s, 'explosion', u.x, u.y, target.x, target.y, ecol, { big: true, radius: 1.2, element: ult.element });
+      addBurstFx(s, target.x, target.y, ecol, true);
     } else if (ult.kind === 'all') {
       const cx = Math.round(enemies.reduce((a, e) => a + e.x, 0) / enemies.length);
       const cy = Math.round(enemies.reduce((a, e) => a + e.y, 0) / enemies.length);
       for (const e of enemies) dealDamage(s, u, e, ult.power, ult.element);
-      addBurstFx(s, cx, cy, ELEMENT_INFO[ult.element].color, true);
+      addVfx(s, 'explosion', u.x, u.y, cx, cy, ecol, { big: true, radius: 2.8, element: ult.element });
+      addBurstFx(s, cx, cy, ecol, true);
     } else {
       const primary = bestFoeInRange(s, u, 0, ult.element);
       if (!primary) return false;
@@ -825,9 +921,11 @@ function companionUlt(s: BattleState, u: BattleUnit, def: CompanionDef): boolean
         if (ult.stun && t.alive) {
           t.stun = Math.max(t.stun, ult.stun);
           addTextFx(s, t.x, t.y - 0.3, 'STUN', '#ffe17a', { duration: 0.85 });
+          addVfx(s, 'stun', t.x, t.y, t.x, t.y, '#ffe17a');
         }
       }
-      addBurstFx(s, primary.x, primary.y, ELEMENT_INFO[ult.element].color, true);
+      addVfx(s, 'explosion', u.x, u.y, primary.x, primary.y, ecol, { big: true, radius: 1.6, element: ult.element });
+      addBurstFx(s, primary.x, primary.y, ecol, true);
     }
   }
   u.ult = 0;
@@ -849,6 +947,7 @@ function enemyCastSkill(s: BattleState, u: BattleUnit, idx: number): boolean {
     for (const a of allies) dealDamage(s, u, a, sk.power, u.element);
     const cx = Math.round(allies.reduce((a, e) => a + e.x, 0) / allies.length);
     const cy = Math.round(allies.reduce((a, e) => a + e.y, 0) / allies.length);
+    addVfx(s, 'explosion', u.x, u.y, cx, cy, u.color, { big: true, radius: 2.6, element: u.element });
     addBurstFx(s, cx, cy, u.color, true);
   } else {
     const target = nearestFoe(s, u, u.range);
@@ -858,6 +957,8 @@ function enemyCastSkill(s: BattleState, u: BattleUnit, idx: number): boolean {
         ? allies.filter((a) => Math.abs(a.x - target.x) <= 1 && Math.abs(a.y - target.y) <= 1)
         : [target];
     for (const t of targets) dealDamage(s, u, t, sk.power, u.element);
+    if (sk.kind === 'aoe') addVfx(s, 'explosion', u.x, u.y, target.x, target.y, u.color, { radius: 1.45, element: u.element });
+    else addVfx(s, 'bolt', u.x, u.y, target.x, target.y, u.color, { element: u.element });
     addBurstFx(s, target.x, target.y, u.color, sk.kind === 'aoe');
   }
   u.mobCds[idx] = sk.cooldown;

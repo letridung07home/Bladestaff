@@ -11,8 +11,9 @@ export function TitleScreen() {
   const canContinue = s.hasSave && !!p;
 
   return (
-    <div className="title-screen" style={{ backgroundImage: "url('/art/title.png')" }}>
+    <div className="title-screen" style={{ backgroundImage: "url('/art/title.webp')" }}>
       <div className="title-shade" />
+      <div className="title-rays" aria-hidden="true" />
       <div className="title-sparks" aria-hidden="true">
         {Array.from({ length: 12 }).map((_, i) => (
           <span
@@ -27,7 +28,7 @@ export function TitleScreen() {
       </div>
       <div className="title-content">
         <div className="title-top">
-          <span className="title-kicker">A Sword x Staff Replica</span>
+          <span className="title-kicker">A Sword × Staff Replica</span>
           <h1 className="title-logo">
             Blade<span>staff</span>
           </h1>
@@ -37,32 +38,34 @@ export function TitleScreen() {
             <Icon name="staff" size={14} />
             <span />
           </div>
-          <p className="title-tag">Explore Kanstein. Master sword and staff. Grow stronger while you rest.</p>
         </div>
 
         <div className="title-bottom">
-          {canContinue ? (
-            <>
-              <button className="btn btn-gold btn-xl btn-block" onClick={actions.continueGame}>
+          <div className="title-panel">
+            <p className="title-tag">Explore Kanstein. Master sword and staff. Grow stronger while you rest.</p>
+            {canContinue ? (
+              <>
+                <button className="btn btn-gold btn-xl btn-block" onClick={actions.continueGame}>
+                  <span className="btn-stack">
+                    <b>Continue Journey</b>
+                    <small>
+                      Lv {p!.level} {p!.cls === 'sword' ? 'Warrior' : 'Mage'} · {REGION_MAP[p!.currentRegion]?.name}
+                    </small>
+                  </span>
+                </button>
+                <button className="btn btn-ghost btn-block" onClick={() => setConfirmNew(true)}>
+                  New Journey
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-gold btn-xl btn-block" onClick={actions.newGame}>
                 <span className="btn-stack">
-                  <b>Continue Journey</b>
-                  <small>
-                    Lv {p!.level} {p!.cls === 'sword' ? 'Warrior' : 'Mage'} · {REGION_MAP[p!.currentRegion]?.name}
-                  </small>
+                  <b>Begin Adventure</b>
+                  <small>New Journey</small>
                 </span>
               </button>
-              <button className="btn btn-ghost btn-block" onClick={() => setConfirmNew(true)}>
-                New Journey
-              </button>
-            </>
-          ) : (
-            <button className="btn btn-gold btn-xl btn-block" onClick={actions.newGame}>
-              <span className="btn-stack">
-                <b>Begin Adventure</b>
-                <small>New Journey</small>
-              </span>
-            </button>
-          )}
+            )}
+          </div>
           <p className="title-foot">Fan-made single-player web replica. Not affiliated with Boltray Games.</p>
         </div>
       </div>

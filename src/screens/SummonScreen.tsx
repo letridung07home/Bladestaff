@@ -29,15 +29,19 @@ export function SummonScreen() {
         </div>
       </div>
 
-      <section className="summon-banner">
+      <section className="summon-banner" style={{ backgroundImage: "url('/art/summon-altar.webp')" }}>
+        <div className="summon-banner-shade" />
         <div className="summon-stars" aria-hidden="true" />
-        <div className="summon-orb">
-          <Icon name="summon" size={34} />
+        <div className="summon-banner-body">
+          <div className="summon-sigil">
+            <Icon name="summon" size={16} />
+            <span>Skill Altar</span>
+          </div>
+          <h3 className="summon-title">Call Forth a New Skill</h3>
+          <p className="summon-desc">
+            Summon skills, not heroes. Every skill can be equipped by the Chosen Adventurer — mix Sword and Staff freely.
+          </p>
         </div>
-        <h3 className="summon-title">Skill Altar</h3>
-        <p className="summon-desc">
-          Summon skills, not heroes. Every skill can be equipped by the Chosen Adventurer — mix Sword and Staff freely.
-        </p>
         <div className="summon-btns">
           <button className="btn btn-primary btn-summon" disabled={!canPull1} onClick={() => actions.pull(1)}>
             <b>Summon ×1</b>
