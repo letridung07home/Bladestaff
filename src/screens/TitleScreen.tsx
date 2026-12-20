@@ -26,6 +26,11 @@ export function TitleScreen() {
           />
         ))}
       </div>
+      <div className="title-shards" aria-hidden="true">
+        {Array.from({ length: 9 }).map((_, i) => (
+          <span key={i} className={`shard shard-${i}`} />
+        ))}
+      </div>
       <div className="title-content">
         <div className="title-top">
           <span className="title-kicker">A Sword × Staff Replica</span>

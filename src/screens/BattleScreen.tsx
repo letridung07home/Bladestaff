@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
-import { SLOT_UNLOCK, gearStatText, itemPower, stageBaseReward } from '../game/engine';
+import { SLOT_UNLOCK, gearStatText, heroStats, itemPower, stageBaseReward } from '../game/engine';
 import { ELEMENT_INFO, RARITY_COLOR, RARITY_NAME, SKILL_MAP } from '../game/skills';
 import { actions, getGameState, useGame } from '../game/store';
 import { REGION_MAP, REGIONS } from '../game/world';
@@ -67,7 +67,7 @@ function BattleHub() {
         })}
       </div>
 
-      <div className="card stage-hero" style={{ backgroundImage: `url(${region.art})` }}>
+      <div className="card stage-hero" style={{ backgroundImage: `url(/art/arena-${region.id}.webp)` }}>
         <div className="stage-hero-shade" />
         <div className="stage-hero-body">
           <div className="kicker">
@@ -205,7 +205,14 @@ function BattleArena() {
     };
   }, []);
 
-  const enemiesLeft = b.units.filter((u) => u.team === 'enemy' && u.alive).length;
+  const p = s.player!;
+  const powers = heroStats(p);
+  const foes = b.units.filter((u) => u.team === 'enemy');
+  const enemiesLeft = foes.filter((u) => u.alive).length;
+  const leadFoe = foes.find((u) => u.alive && u.boss) ?? foes.find((u) => u.alive) ?? foes[0];
+  // The top bar tracks the current lead foe, like SxS; the counter shows how many remain.
+  const foePct = leadFoe && leadFoe.maxHp > 0 ? Math.max(0, Math.min(100, (leadFoe.hp / leadFoe.maxHp) * 100)) : 0;
+  const heroPct = Math.max(0, Math.min(100, (hero.hp / hero.maxHp) * 100));
   const ultReady = hero.alive && hero.ult >= 100 && b.status === 'fighting';
   const canAct = b.status === 'fighting' && hero.alive;
   const stage = region.stages[b.stageIndex];
@@ -216,32 +223,65 @@ function BattleArena() {
       <div className="arena-shade" />
 
       <div className="battle-top">
-        <button className="icon-btn round" onClick={actions.returnFromBattle} title={s.battleFromWorld ? 'Retreat to the world map' : 'Retreat to stage select'} aria-label="Retreat">
-          <Icon name="close" size={17} />
-        </button>
-        <div className="battle-title">
-          <div className="battle-stage-name">{stage.name}</div>
-          <div className="battle-sub">
-            {b.isBoss ? 'Hieromon' : `Stage ${b.stageIndex + 1}`} · {region.name} · {enemiesLeft} foe{enemiesLeft === 1 ? '' : 's'} left
+        <div className="battle-top-row">
+          <div className="battle-player">
+            <button className="battle-retreat" onClick={actions.returnFromBattle} title={s.battleFromWorld ? 'Retreat to the world map' : 'Retreat to stage select'} aria-label="Retreat">
+              <Icon name="close" size={13} />
+            </button>
+            <div className={`bp-avatar cls-${p.cls}`}>
+              <img src={p.cls === 'sword' ? '/art/hero-sword.webp' : '/art/hero-staff.webp'} alt="" />
+            </div>
+            <div className="bp-info">
+              <div className="bp-line">
+                <b>{p.name}</b>
+                <span className="bp-lv">Lv {p.level}</span>
+              </div>
+              <div className="bp-power">
+                <Icon name="battle" size={11} /> {fmt(powers.power)} <small>Power</small>
+              </div>
+              <div className="bp-hp">
+                <i style={{ width: `${heroPct}%` }} />
+              </div>
+            </div>
+          </div>
+          <div className="battle-ctrls">
+            <button className={`icon-btn wide ${b.autoSkills ? 'on' : ''}`} onClick={actions.toggleAutoSkills} title="Auto-cast skills and ultimate">
+              <Icon name="auto" size={13} />
+              <span>{b.autoSkills ? 'AUTO' : 'MANUAL'}</span>
+            </button>
+            <button className="icon-btn wide" onClick={() => actions.setSpeed(b.speed === 1 ? 2 : b.speed === 2 ? 3 : 1)} title="Battle speed">
+              <Icon name="fast" size={12} />
+              <span>×{b.speed}</span>
+            </button>
+            <button className="icon-btn round" onClick={actions.togglePause} title="Pause" aria-label="Pause">
+              <Icon name={b.paused ? 'play' : 'pause'} size={14} />
+            </button>
           </div>
         </div>
-        <div className="battle-ctrls">
-          <button className={`icon-btn wide ${b.autoSkills ? 'on' : ''}`} onClick={actions.toggleAutoSkills} title="Auto-cast skills and ultimate">
-            <Icon name="auto" size={14} />
-            <span>{b.autoSkills ? 'AUTO' : 'MANUAL'}</span>
-          </button>
-          <button className="icon-btn wide" onClick={() => actions.setSpeed(b.speed === 1 ? 2 : b.speed === 2 ? 3 : 1)} title="Battle speed">
-            <Icon name="fast" size={13} />
-            <span>×{b.speed}</span>
-          </button>
-          <button className="icon-btn round" onClick={actions.togglePause} title="Pause" aria-label="Pause">
-            <Icon name={b.paused ? 'play' : 'pause'} size={15} />
-          </button>
+        <div className={`battle-enemybar ${b.isBoss ? 'boss' : ''}`}>
+          <span className="be-orb">
+            <Icon name={leadFoe?.icon ?? 'sword'} size={16} />
+          </span>
+          <div className="be-main">
+            <div className="be-line">
+              <b>{leadFoe?.name ?? stage.name}</b>
+              <span>
+                {b.isBoss ? 'Hieromon' : `Stage ${b.stageIndex + 1}`} · {region.name}
+              </span>
+            </div>
+            <div className="be-hp">
+              <i style={{ width: `${foePct}%` }} />
+            </div>
+          </div>
+          <span className="be-count">
+            <b>{enemiesLeft}</b>
+            <small>left</small>
+          </span>
         </div>
       </div>
 
       <div className="battle3d-wrap">
-        <div className={`battle-stage3d ${b.status === 'fighting' ? 'live' : ''}`}>
+        <div className={`battle-stage3d ${b.status === 'fighting' ? 'live' : ''} region-${region.id}`}>
           <div className="battle3d-mount" ref={mountRef} />
           {b.paused && b.status === 'fighting' && (
             <div className="paused-banner">

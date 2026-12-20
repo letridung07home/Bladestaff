@@ -36,7 +36,24 @@ interface UnitVis2D {
   shield: HTMLDivElement;
   stun: HTMLSpanElement;
   buff: HTMLSpanElement;
+  foot: HTMLDivElement;
+  bubble: HTMLDivElement;
+  bubbleUntil: number;
+  bubbleFreeAt: number;
   seed: number;
+}
+
+/** Painted region courtyards. Loaded once and reused between battles. */
+const ARENA_IMAGES = new Map<string, HTMLImageElement>();
+function arenaImage(regionId: string): HTMLImageElement {
+  let img = ARENA_IMAGES.get(regionId);
+  if (!img) {
+    img = new Image();
+    img.decoding = 'async';
+    img.src = `/art/arena-${regionId}.webp`;
+    ARENA_IMAGES.set(regionId, img);
+  }
+  return img;
 }
 
 interface VfxEntry2D {
@@ -45,6 +62,9 @@ interface VfxEntry2D {
   t: number;
   max: number;
 }
+
+const ALLY_CHEERS = ['Let\'s go!', 'For Kanstein!', 'Take this!', 'I won\'t lose!', 'Watch this!'];
+const COMP_CHEERS = ['Go, go, go!', 'Leave it to me!', 'Together!', 'Nice!', 'Right behind you!'];
 
 function hashStr(s: string): number {
   let h = 2166136261;
@@ -82,6 +102,8 @@ export class BattleView2D {
   private spawnedFx = new Set<number>();
   private focusId: string | null = null;
   private focusUntil = 0;
+  private bgImg: HTMLImageElement | null = null;
+  private cheerSeq = 0;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -107,11 +129,12 @@ export class BattleView2D {
   // Public API
   // -------------------------------------------------------------------------
 
-  sync(b: BattleState | null, region: RegionDef, _player: PlayerState): void {
+  sync(b: BattleState | null, region: RegionDef, player: PlayerState): void {
     if (!b) return;
     if (region.id !== this.regionId) {
       this.regionId = region.id;
       this.th = theme2d(region.id);
+      this.bgImg = arenaImage(region.id);
     }
     this.battleStatus = b.status;
     this.fxPaused = b.paused;
@@ -122,7 +145,7 @@ export class BattleView2D {
     this.lastTime = b.time;
     if (sig !== this.sig || restarted) {
       this.sig = sig;
-      this.buildUnits(b);
+      this.buildUnits(b, region, player);
     }
 
     this.unitMap.clear();
@@ -149,7 +172,11 @@ export class BattleView2D {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.clearFx();
-    for (const v of this.units) v.bar.remove();
+    for (const v of this.units) {
+      v.bar.remove();
+      v.foot.remove();
+      v.bubble.remove();
+    }
     this.units = [];
     this.canvas.remove();
     this.overlay.remove();
@@ -166,22 +193,22 @@ export class BattleView2D {
   /** Screen position (feet) + perspective scale for a fractional grid tile. */
   private tilePoint(fx: number, fy: number): { x: number; y: number; persp: number } {
     const g = this.geom();
-    const nx = ((fx + 0.5 - GRID_W / 2) / GRID_W) * 2;
-    const lane = (fy - (GRID_H - 1) / 2) / (GRID_H - 1);
-    const ty = 0.14 + (clamp(lane, -0.62, 0.62) + 0.5) * 0.8;
+    const nx = ((fx - (GRID_W - 1) / 2) / ((GRID_W - 1) / 2)) * 0.98;
+    const lane = clamp((fy - (GRID_H - 1) / 2) / ((GRID_H - 1) / 2), -1, 1.05);
+    const ty = 0.08 + (lane * 0.5 + 0.5) * 0.88;
     const half = g.topHalf + (g.botHalf - g.topHalf) * ty;
     return {
       x: g.cx + nx * half,
       y: g.floorTop + (g.floorBottom - g.floorTop) * ty,
-      persp: 0.8 + ty * 0.3,
+      persp: 0.84 + ty * 0.28,
     };
   }
 
   private unitBaseSize(v: { hero: boolean; boss: boolean; spec: SpriteSpec }): number {
-    if (v.hero) return 94;
-    if (v.boss) return 116;
-    if (v.spec.kind === 'companion') return 86;
-    return 74;
+    if (v.hero) return 90;
+    if (v.boss) return 110;
+    if (v.spec.kind === 'companion') return 82;
+    return 70;
   }
 
   private unitHeight(v: UnitVis2D): number {
@@ -192,14 +219,19 @@ export class BattleView2D {
   // Units
   // -------------------------------------------------------------------------
 
-  private buildUnits(b: BattleState): void {
+  private buildUnits(b: BattleState, region: RegionDef, player: PlayerState): void {
     this.clearFx();
     this.focusId = null;
     this.focusUntil = 0;
-    for (const v of this.units) v.bar.remove();
+    for (const v of this.units) {
+      v.bar.remove();
+      v.foot.remove();
+      v.bubble.remove();
+    }
     this.units = [];
 
     for (const u of b.units) {
+      const lvl = u.hero || u.companionId ? player.level : u.boss ? region.recLevel[1] : Math.min(region.recLevel[1], region.recLevel[0] + b.stageIndex);
       let spec: SpriteSpec;
       if (u.hero) spec = { kind: 'hero', cls: b.heroClass };
       else if (u.companionId && COMPANION_MAP[u.companionId]) spec = { kind: 'companion', id: u.companionId };
@@ -237,6 +269,20 @@ export class BattleView2D {
       buff.textContent = '▲';
       buff.style.display = 'none';
       bar.append(stun, buff);
+
+      const foot = document.createElement('div');
+      foot.className = `b3d-foot ${u.team} ${u.hero ? 'hero' : ''} ${u.boss ? 'boss' : ''}`;
+      const lv = document.createElement('span');
+      lv.className = 'b3d-foot-lv';
+      lv.textContent = `Lv.${lvl}`;
+      const fn = document.createElement('span');
+      fn.textContent = u.name;
+      foot.append(lv, fn);
+      this.overlay.appendChild(foot);
+
+      const bubble = document.createElement('div');
+      bubble.className = 'b3d-bubble';
+      this.overlay.appendChild(bubble);
 
       const id = u.id;
       bar.addEventListener('pointerdown', (e) => {
@@ -278,16 +324,33 @@ export class BattleView2D {
         shield,
         stun,
         buff,
+        foot,
+        bubble,
+        bubbleUntil: 0,
+        bubbleFreeAt: 0,
         seed: (h % 1000) / 160,
       });
       bar.classList.toggle('show-name', !!u.hero || !!u.boss);
+      if (u.hero) this.cheer(this.units[this.units.length - 1], 1.9);
     }
+  }
+
+  /** Short SxS-style speech bubble above an ally's head. */
+  private cheer(v: UnitVis2D, hold = 1.05): void {
+    if (v.team !== 'ally') return;
+    if (this.time < v.bubbleFreeAt) return;
+    const pool = v.hero ? ALLY_CHEERS : COMP_CHEERS;
+    v.bubble.textContent = pool[this.cheerSeq++ % pool.length];
+    v.bubbleUntil = this.time + hold;
+    // Throttle so the party does not talk over each other in melee.
+    v.bubbleFreeAt = this.time + (v.hero ? 1.9 : 2.9);
   }
 
   private playAction(v: UnitVis2D, action: SpriteAction, dur?: number): void {
     v.action = action;
     v.actionT = 0;
     v.actionDur = dur ?? (action === 'attack' ? 0.4 : action === 'cast' ? 0.5 : action === 'hit' ? 0.28 : action === 'death' ? 0.8 : 0.45);
+    if (action === 'attack' || action === 'cast') this.cheer(v);
   }
 
   // -------------------------------------------------------------------------
@@ -414,6 +477,9 @@ export class BattleView2D {
           v.deadPose = true;
           this.playAction(v, 'death', 0.85);
           v.bar.style.display = 'none';
+          v.foot.style.display = 'none';
+          v.bubble.classList.remove('show');
+          v.bubbleUntil = 0;
         }
         v.lunge = 0;
         v.sepX += (0 - v.sepX) * Math.min(1, dt * 6);
@@ -476,25 +542,25 @@ export class BattleView2D {
     const ox = new Array<number>(n).fill(0);
     const oy = new Array<number>(n).fill(0);
     const sz = alive.map((v) => this.unitHeight(v));
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < 6; pass++) {
       for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
           const vi = alive[i];
           const vj = alive[j];
-          const minX = (sz[i] + sz[j]) * 0.3;
+          const minX = (sz[i] + sz[j]) * 0.42;
           const minY = (sz[i] + sz[j]) * 0.5;
           const ddx = vi.px + ox[i] - (vj.px + ox[j]);
           const ddy = vi.py + oy[i] - (vj.py + oy[j]);
           const ax = Math.abs(ddx);
           const ay = Math.abs(ddy);
           if (ax >= minX || ay >= minY) continue;
-          const pushY = (minY - ay) * 0.52;
+          const pushY = (minY - ay) * 0.34;
           const dirY = ddy === 0 ? ((i + j) % 2 === 0 ? 1 : -1) : Math.sign(ddy);
           oy[i] += dirY * pushY;
           oy[j] -= dirY * pushY;
-          // Push sideways too: same-team units fan out, and the two front lines ease apart.
+          // Push sideways harder: units fan out around the dais instead of stacking.
           const sameTeam = vi.team === vj.team;
-          const pushX = (minX - ax) * (sameTeam ? 0.32 : 0.5);
+          const pushX = (minX - ax) * (sameTeam ? 0.62 : 0.7);
           let dirX: number;
           if (!sameTeam) dirX = vi.team === 'ally' ? -1 : 1;
           else dirX = ddx === 0 ? (i % 2 === 0 ? -1 : 1) * (vi.team === 'ally' ? 1 : -1) : Math.sign(ddx);
@@ -506,10 +572,10 @@ export class BattleView2D {
     const kOff = 1 - Math.exp(-dt * 9);
     for (let i = 0; i < n; i++) {
       const v = alive[i];
-      let tx = clamp(ox[i], -36 * g.s, 36 * g.s);
-      let ty = clamp(oy[i], -56 * g.s, 56 * g.s);
-      const minY = g.floorTop + 64 * g.s;
-      const maxY = g.floorBottom - 10 * g.s;
+      let tx = clamp(ox[i], -70 * g.s, 70 * g.s);
+      let ty = clamp(oy[i], -52 * g.s, 52 * g.s);
+      const minY = g.floorTop + 40 * g.s;
+      const maxY = g.floorBottom - 8 * g.s;
       if (v.py + ty < minY) ty = minY - v.py;
       if (v.py + ty > maxY) ty = maxY - v.py;
       v.sepX += (tx - v.sepX) * kOff;
@@ -549,6 +615,34 @@ export class BattleView2D {
     }
     for (const p of placed) {
       p.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    }
+
+    // Foot nameplates ("Lv.3 Elder Treant") and ally speech bubbles.
+    const bubbles: { v: UnitVis2D; x: number; y: number }[] = [];
+    for (const p of placed) {
+      const v = alive.find((x) => x.bar === p.el);
+      if (!v) continue;
+      v.bar.classList.toggle('focused', v.id === this.focusId && t < this.focusUntil);
+      const bx = v.px + v.sepX + this.lungeOffsetX(v);
+      const gy = v.py + v.sepY + 7 * g.s;
+      v.foot.style.transform = `translate3d(${bx.toFixed(1)}px, ${gy.toFixed(1)}px, 0) translate(-50%, 0)`;
+      const show = v.team === 'ally' && t < v.bubbleUntil;
+      v.bubble.classList.toggle('show', show);
+      if (show) bubbles.push({ v, x: p.x, y: Math.max(p.y - 6, g.floorTop * 0.3 + 105) });
+    }
+    // Stack overlapping speech bubbles so each line stays readable.
+    bubbles.sort((a, b) => a.y - b.y);
+    const settled: { x: number; y: number }[] = [];
+    for (const b of bubbles) {
+      let y = b.y;
+      for (let guard = 0; guard < 4; guard++) {
+        const hit = settled.find((s) => Math.abs(s.x - b.x) < 76 && Math.abs(s.y - y) < 25);
+        if (!hit) break;
+        y = hit.y - 25;
+      }
+      y = Math.max(y, 116);
+      settled.push({ x: b.x, y });
+      b.v.bubble.style.transform = `translate3d(${b.x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }
   }
 
@@ -646,14 +740,51 @@ export class BattleView2D {
     }
   }
 
+  /** Painted arena courtyard, scaled to cover the canvas. */
+  private drawArenaImage(img: HTMLImageElement): void {
+    const ctx = this.ctx;
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    const scale = Math.max(this.w / iw, this.h / ih) * 1.02;
+    const dw = iw * scale;
+    const dh = ih * scale;
+    const dx = (this.w - dw) / 2 + Math.sin(this.time * 0.16) * 3;
+    const dy = (this.h - dh) / 2 + Math.cos(this.time * 0.13) * 2;
+    ctx.save();
+    ctx.drawImage(img, dx, dy, dw, dh);
+    // Warm pooled sunlight across the courtyard.
+    const glow = ctx.createRadialGradient(this.w * 0.5, this.h * 0.26, 10, this.w * 0.5, this.h * 0.26, this.h * 0.56);
+    glow.addColorStop(0, 'rgba(255,248,220,0.2)');
+    glow.addColorStop(0.6, 'rgba(255,248,220,0.05)');
+    glow.addColorStop(1, 'rgba(255,248,220,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, this.w, this.h);
+    // Top and bottom ink gradients keep the HUD readable over the art.
+    const topG = ctx.createLinearGradient(0, 0, 0, this.h * 0.2);
+    topG.addColorStop(0, 'rgba(12, 20, 46, 0.42)');
+    topG.addColorStop(1, 'rgba(12, 20, 46, 0)');
+    ctx.fillStyle = topG;
+    ctx.fillRect(0, 0, this.w, this.h * 0.2);
+    const botG = ctx.createLinearGradient(0, this.h * 0.78, 0, this.h);
+    botG.addColorStop(0, 'rgba(10, 16, 38, 0)');
+    botG.addColorStop(1, 'rgba(10, 16, 38, 0.62)');
+    ctx.fillStyle = botG;
+    ctx.fillRect(0, this.h * 0.78, this.w, this.h * 0.22);
+    ctx.restore();
+  }
+
   private draw(): void {
     const ctx = this.ctx;
     const g = this.geom();
     const rid = this.regionId || 'verdantglade';
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
-    drawArenaBackdrop(ctx, this.w, this.h, this.th, rid, this.time);
-    drawArenaFloor(ctx, this.w, this.h, this.th, rid, this.time);
+    if (this.bgImg && this.bgImg.complete && this.bgImg.naturalWidth > 0) {
+      this.drawArenaImage(this.bgImg);
+    } else {
+      drawArenaBackdrop(ctx, this.w, this.h, this.th, rid, this.time);
+      drawArenaFloor(ctx, this.w, this.h, this.th, rid, this.time);
+    }
     this.drawMotes();
     const list = this.units.slice().sort((a, b) => a.py + a.sepY - (b.py + b.sepY));
     for (const v of list) this.drawUnit(v);
@@ -662,7 +793,7 @@ export class BattleView2D {
     const top = g.floorBottom - 40 * g.s;
     const veil = ctx.createLinearGradient(0, top, 0, this.h);
     veil.addColorStop(0, 'rgba(20, 26, 66, 0)');
-    veil.addColorStop(1, 'rgba(20, 26, 66, 0.26)');
+    veil.addColorStop(1, 'rgba(20, 26, 66, 0.2)');
     ctx.fillStyle = veil;
     ctx.fillRect(0, top, this.w, this.h - top + 2);
   }

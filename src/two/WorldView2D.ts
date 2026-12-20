@@ -14,16 +14,15 @@ type Step = { x: number; y: number };
 type After = { type: 'spawn'; idx: number } | { type: 'boss' } | null;
 
 const WALK_TIME = 0.19;
-const HERO_SIZE = 74;
-const COMP_SIZE = 66;
-const TRAIL_STEP = 5;
-const TRAIL_LEN = 40;
-const FOLLOW_GAP = 12;
+const HERO_SIZE = 78;
+const COMP_SIZE = 68;
+const TRAIL_STEP = 6;
+const TRAIL_LEN = 46;
 const FOG_FADE = 0.7;
-/** Sideways offsets so companions walk in a loose V behind the hero. */
+/** Formation offsets (world px) so companions flank the hero in a loose V. */
 const COMP_OFFSETS: [number, number][] = [
-  [16, -2],
-  [-20, 6],
+  [-62, 30],
+  [58, 48],
 ];
 
 interface Poi {
@@ -336,9 +335,8 @@ export class WorldView2D {
     const hw = this.heroWorld();
     this.trail = Array.from({ length: TRAIL_LEN }, (_, i) => ({ x: hw.x - this.heroFacing * i * TRAIL_STEP * 0.7, y: hw.y + i * TRAIL_STEP * 0.8 }));
     this.comps = this.partySpecs.map((_, i) => {
-      const p = this.trail[Math.min(this.trail.length - 1, (i + 1) * FOLLOW_GAP + 4)];
       const off = COMP_OFFSETS[i % COMP_OFFSETS.length];
-      return { x: p.x + off[0], y: p.y + off[1], flip: this.heroFacing, walk: 0 };
+      return { x: hw.x + off[0], y: hw.y + off[1], flip: this.heroFacing, walk: 0 };
     });
   }
 
@@ -549,22 +547,24 @@ export class WorldView2D {
       this.trail.unshift({ x: hw.x, y: hw.y });
       if (this.trail.length > TRAIL_LEN) this.trail.pop();
     }
-    const poly = this.islandPoly(0.88);
+    const poly = this.islandPoly(0.97);
     for (let i = 0; i < this.comps.length; i++) {
       const c = this.comps[i];
-      const tp = this.trail[Math.min(this.trail.length - 1, (i + 1) * FOLLOW_GAP + 4)];
       const off = COMP_OFFSETS[i % COMP_OFFSETS.length];
-      const safe = this.keepOnIsland(hw.x, hw.y, tp.x + off[0], tp.y + off[1], poly);
+      const bob = Math.sin(this.time * 2.1 + i * 1.7) * 2;
+      const safe = this.keepOnIsland(hw.x, hw.y, hw.x + off[0], hw.y + off[1] + bob, poly);
       const tx = safe.x;
       const ty = safe.y;
       const dx = tx - c.x;
       const dy = ty - c.y;
       const dist = Math.hypot(dx, dy);
-      const k = 1 - Math.exp(-dt * 9);
+      const k = 1 - Math.exp(-dt * 8);
       c.x += dx * k;
       c.y += dy * k;
       c.walk += (Math.min(1, dist / 9) - c.walk) * Math.min(1, dt * 10);
-      if (dist > 1.4) c.flip = dx > 0 ? 1 : -1;
+      if (dx > 2) c.flip = 1;
+      else if (dx < -2) c.flip = -1;
+      else if (Math.abs(dx) < 0.6) c.flip = this.heroFacing;
     }
   }
 
@@ -573,7 +573,7 @@ export class WorldView2D {
   // -------------------------------------------------------------------------
 
   private viewCY(): number {
-    return this.h * 0.5 + 20;
+    return this.h * 0.5 + 10;
   }
 
   private worldToScreen(wx: number, wy: number): Step {
@@ -602,8 +602,8 @@ export class WorldView2D {
     const hw = this.heroWorld();
     let tx = hw.x + this.pan.x;
     let ty = hw.y + this.pan.y;
-    tx = Math.max(ISLAND.left.x + 170, Math.min(ISLAND.right.x - 170, tx));
-    ty = Math.max(ISLAND.top.y + 120, Math.min(ISLAND.bottom.y - 80, ty));
+    tx = Math.max(ISLAND.left.x + 150, Math.min(ISLAND.right.x - 150, tx));
+    ty = Math.max(ISLAND.top.y + 130, Math.min(ISLAND.bottom.y - 70, ty));
     const k = 1 - Math.exp(-dt * 6.5);
     this.cam.x += (tx - this.cam.x) * k;
     this.cam.y += (ty - this.cam.y) * k;
@@ -668,9 +668,23 @@ export class WorldView2D {
     // Depth-sorted props, pickups, foes and party.
     const items: { y: number; z: number; draw: () => void }[] = [];
     for (const pr of this.props) {
-      if (!this.revealed[pr.y * MAP_W + pr.x]) continue;
+      const rev = !!this.revealed[pr.y * MAP_W + pr.x];
       const p = isoAt(pr.x, pr.y);
-      items.push({ y: p.y, z: 0, draw: () => drawTileProp(ctx, this.regionId, th, pr.ch, pr.x, pr.y, this.time) });
+      items.push({
+        y: p.y,
+        z: 0,
+        draw: () => {
+          // Scale scenery down so the party and paths stay readable.
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.scale(0.72, 0.72);
+          ctx.translate(-p.x, -p.y);
+          // Unrevealed scenery stays visible, softly veiled by distance mist.
+          if (!rev) ctx.globalAlpha = 0.55;
+          drawTileProp(ctx, this.regionId, th, pr.ch, pr.x, pr.y, this.time);
+          ctx.restore();
+        },
+      });
     }
     for (const poi of this.pois) {
       if (!poi.shown) continue;
@@ -846,7 +860,7 @@ export class WorldView2D {
         const p = isoAt(x, y);
         const seed = tRand(x, y, 61);
         const drift = Math.sin(this.time * 0.35 + seed * 6) * 3;
-        drawFogPuff(ctx, p.x + drift, p.y + 2, 0.8 + seed * 0.1, this.time, seed, 0.96, this.th.cloud, this.th.cloudShade);
+        drawFogPuff(ctx, p.x + drift, p.y + 2, 0.28 + seed * 0.1, this.time, seed, 0.3, this.th.cloud, this.th.cloudShade);
       }
     }
     for (const f of this.fogFades) {
@@ -855,11 +869,11 @@ export class WorldView2D {
       drawFogPuff(
         ctx,
         p.x,
-        p.y + 2 - k * 22,
-        0.82 + k * 0.7,
+        p.y + 2 - k * 16,
+        0.34 + k * 0.32,
         this.time,
         f.seed,
-        Math.pow(1 - k, 1.25),
+        Math.pow(1 - k, 1.3) * 0.78,
         this.th.cloud,
         this.th.cloudShade,
       );
@@ -1040,7 +1054,7 @@ export class WorldView2D {
     this.canvas.height = Math.round(h * this.dpr);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
-    this.zoom = Math.max(0.78, Math.min(1.07, w / 430));
+    this.zoom = Math.max(0.68, Math.min(1.0, w / 540));
   }
 
   private loop = (now: number): void => {
