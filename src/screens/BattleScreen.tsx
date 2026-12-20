@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon } from '../components/Icon';
 import { SLOT_UNLOCK, gearStatText, heroStats, itemPower, stageBaseReward } from '../game/engine';
 import { ELEMENT_INFO, RARITY_COLOR, RARITY_NAME, SKILL_MAP } from '../game/skills';
@@ -125,6 +125,23 @@ function BattleHub() {
 // Arena (2D stage + DOM HUD)
 // ---------------------------------------------------------------------------
 
+const settingsPanelStyle: CSSProperties = {
+  position: 'absolute',
+  top: 'calc(100% + 8px)',
+  right: 0,
+  zIndex: 12,
+  width: 214,
+  gap: 8,
+  padding: 10,
+  borderRadius: 16,
+  border: '1.5px solid #e6c485',
+  boxShadow: '0 10px 24px rgba(8, 14, 40, 0.42), inset 0 1px 0 #fff',
+  pointerEvents: 'auto',
+};
+const settingsRowStyle: CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 };
+const settingsSegStyle: CSSProperties = { flex: 1, maxWidth: 134, padding: 3, borderRadius: 12 };
+const settingsSegBtnStyle: CSSProperties = { padding: '6px 4px', fontSize: 10 };
+
 function BattleArena() {
   const s = useGame();
   const b = s.battle!;
@@ -134,6 +151,8 @@ function BattleArena() {
   const shakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<BattleView2D | null>(null);
+  const ctrlRef = useRef<HTMLDivElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const active = b.status === 'fighting' && !b.paused;
 
@@ -149,6 +168,28 @@ function BattleArena() {
     const id = setTimeout(() => actions.startBattle(b.regionId, b.stageIndex), 1900);
     return () => clearTimeout(id);
   }, [b.status, s.autoRepeat, b.isBoss, b.regionId, b.stageIndex]);
+
+  // Close the settings popover when the fight ends.
+  useEffect(() => {
+    if (b.status !== 'fighting') setSettingsOpen(false);
+  }, [b.status]);
+
+  // Close the settings popover on an outside tap or Escape.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!ctrlRef.current?.contains(e.target as Node)) setSettingsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [settingsOpen]);
 
   // Mount the 2D arena once.
   useEffect(() => {
@@ -244,18 +285,75 @@ function BattleArena() {
               </div>
             </div>
           </div>
-          <div className="battle-ctrls">
-            <button className={`icon-btn wide ${b.autoSkills ? 'on' : ''}`} onClick={actions.toggleAutoSkills} title="Auto-cast skills and ultimate">
-              <Icon name="auto" size={13} />
-              <span>{b.autoSkills ? 'AUTO' : 'MANUAL'}</span>
+          <div className="battle-ctrls" ref={ctrlRef} style={{ position: 'relative' }}>
+            <button
+              className={`icon-btn round ${settingsOpen ? 'on' : ''}`}
+              onClick={() => setSettingsOpen((v) => !v)}
+              title="Battle settings"
+              aria-label="Battle settings"
+              aria-expanded={settingsOpen}
+              aria-controls="battle-settings-panel"
+              style={{ width: 40, height: 40 }}
+            >
+              <Icon name="settings" size={16} style={{ ['--icon-bg' as string]: '#fffaf0' }} />
             </button>
-            <button className="icon-btn wide" onClick={() => actions.setSpeed(b.speed === 1 ? 2 : b.speed === 2 ? 3 : 1)} title="Battle speed">
-              <Icon name="fast" size={12} />
-              <span>×{b.speed}</span>
-            </button>
-            <button className="icon-btn round" onClick={actions.togglePause} title="Pause" aria-label="Pause">
-              <Icon name={b.paused ? 'play' : 'pause'} size={14} />
-            </button>
+            {settingsOpen && (
+              <div id="battle-settings-panel" className="card" role="group" aria-label="Battle controls" style={settingsPanelStyle}>
+                <div style={settingsRowStyle}>
+                  <span className="kicker">Skills</span>
+                  <div className="seg" style={{ ...settingsSegStyle, gridTemplateColumns: '1fr 1fr' }}>
+                    <button
+                      className={`seg-btn ${b.autoSkills ? 'active' : ''}`}
+                      onClick={() => {
+                        if (!b.autoSkills) actions.toggleAutoSkills();
+                      }}
+                      aria-pressed={b.autoSkills}
+                      style={settingsSegBtnStyle}
+                    >
+                      AUTO
+                    </button>
+                    <button
+                      className={`seg-btn ${!b.autoSkills ? 'active' : ''}`}
+                      onClick={() => {
+                        if (b.autoSkills) actions.toggleAutoSkills();
+                      }}
+                      aria-pressed={!b.autoSkills}
+                      style={settingsSegBtnStyle}
+                    >
+                      MANUAL
+                    </button>
+                  </div>
+                </div>
+                <div style={settingsRowStyle}>
+                  <span className="kicker">Speed</span>
+                  <div className="seg" style={{ ...settingsSegStyle, gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                    {[1, 2, 3].map((sp) => (
+                      <button
+                        key={sp}
+                        className={`seg-btn ${b.speed === sp ? 'active' : ''}`}
+                        onClick={() => actions.setSpeed(sp)}
+                        aria-pressed={b.speed === sp}
+                        style={{ ...settingsSegBtnStyle, padding: '6px 2px' }}
+                      >
+                        ×{sp}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  className={`toggle ${b.paused ? 'on' : ''}`}
+                  onClick={() => {
+                    actions.togglePause();
+                    setSettingsOpen(false);
+                  }}
+                  disabled={b.status !== 'fighting'}
+                  style={{ justifyContent: 'center', width: '100%', padding: '7px 10px', fontSize: 10.5 }}
+                >
+                  <Icon name={b.paused ? 'play' : 'pause'} size={12} />
+                  {b.paused ? 'Resume' : 'Pause'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
         <div className={`battle-enemybar ${b.isBoss ? 'boss' : ''}`}>
@@ -348,17 +446,10 @@ function BattleArena() {
                       <b>{Math.ceil(cd)}</b>
                     </span>
                   )}
-                  <span className="skill-key">{def ? i + 1 : ''}</span>
                 </button>
               );
             })}
           </div>
-        </div>
-        <div className="battle-hint">
-          {b.autoSkills
-            ? 'Auto skills ON — tap a skill or ULT to cast early'
-            : 'Manual mode — tap skills to cast'}
-          <span className="hint-keys"> · Keys 1–4, Q, P</span>
         </div>
       </div>
 
