@@ -490,50 +490,6 @@ body {
   border: 1.5px solid #fff;
 }
 
-.world3d-joy {
-  background: radial-gradient(circle, rgba(255, 250, 240, 0.34) 0%, rgba(255, 250, 240, 0.14) 62%, rgba(255, 250, 240, 0.28) 100%);
-  border: 2px solid rgba(255, 252, 244, 0.85);
-  box-shadow: 0 8px 20px rgba(30, 42, 80, 0.28), inset 0 0 0 3px rgba(255, 206, 104, 0.24);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
-}
-
-.joy-ring {
-  border: 1.5px dashed rgba(255, 255, 255, 0.88);
-  box-shadow: inset 0 0 0 1px rgba(60, 76, 120, 0.16);
-}
-
-.joy-thumb {
-  background: radial-gradient(circle at 35% 30%, #fff5d6, #ffc957 62%, #e09226);
-  border: 2px solid #fffaf0;
-  box-shadow: 0 4px 10px rgba(140, 90, 24, 0.42), inset 0 -2px 0 rgba(160, 96, 20, 0.3);
-}
-
-.world3d-hint {
-  color: #4d4368;
-  background: rgba(255, 250, 241, 0.9);
-  border: 1.5px solid #ecd6b2;
-  box-shadow: 0 4px 12px rgba(38, 50, 88, 0.18);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  font-weight: 800;
-}
-
-.world3d-hint .icon {
-  color: #d98924;
-}
-
-.world3d-hint .hint-keys {
-  color: #8a7d9e;
-}
-
-.world3d-cam {
-  color: #8a5a18;
-  background: rgba(255, 251, 242, 0.94);
-  border: 1.5px solid #ecd2a4;
-  box-shadow: 0 5px 12px rgba(38, 50, 88, 0.24);
-}
-
 .world3d-sheet {
   background: linear-gradient(180deg, #fffbf2, #fdf3e2);
   border-top: 2px solid #ecd2a2;
@@ -808,16 +764,6 @@ body {
 
 .skill-lv {
   color: #b0741a;
-}
-
-.skill-key {
-  color: #a394b5;
-}
-
-.battle-hint {
-  color: #5f537c;
-  font-weight: 800;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 /* Result overlay */
@@ -2353,39 +2299,6 @@ body {
   display: none;
 }
 
-.world3d-bottom {
-  bottom: calc(58px + env(safe-area-inset-bottom));
-  padding: 0 12px 8px;
-}
-
-.world3d-joy {
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.26) 0%, rgba(10, 56, 92, 0.34) 100%);
-  border: 2px solid rgba(255, 255, 255, 0.88);
-  box-shadow: 0 6px 18px rgba(4, 44, 78, 0.35), inset 0 0 0 3px rgba(255, 214, 120, 0.3);
-}
-
-.world3d-hint {
-  color: #f2f8ff;
-  background: rgba(10, 34, 66, 0.74);
-  border: 1.5px solid rgba(255, 222, 150, 0.42);
-  box-shadow: 0 4px 12px rgba(4, 34, 62, 0.32);
-}
-
-.world3d-hint .icon {
-  color: #ffd36b;
-}
-
-.world3d-hint .hint-keys {
-  color: rgba(212, 230, 250, 0.78);
-}
-
-.world3d-cam {
-  color: #8a5a18;
-  background: rgba(255, 250, 240, 0.94);
-  border: 1.5px solid #e6c58a;
-  box-shadow: 0 3px 9px rgba(6, 40, 72, 0.3);
-}
-
 /* ---------- Battle hub: painted region banner ---------- */
 
 .stage-hero {
@@ -2626,17 +2539,6 @@ body {
   background: rgba(255, 252, 244, 0.95);
   border: 1.5px solid #e6c485;
   box-shadow: 0 3px 9px rgba(8, 14, 40, 0.34), inset 0 1px 0 #fff;
-}
-
-.battle-ctrls .icon-btn.wide {
-  width: auto;
-  min-width: 0;
-  gap: 4px;
-}
-
-.battle-ctrls .icon-btn.wide span {
-  font-size: 9px;
-  letter-spacing: 0.02em;
 }
 
 .battle-ctrls .icon-btn.round {
@@ -3032,24 +2934,6 @@ body {
   color: #b0741a;
 }
 
-.skill-key {
-  top: 2px;
-  left: 4px;
-  font-size: 7.5px;
-  color: #a394b5;
-}
-
-.battle-hint {
-  color: rgba(224, 222, 250, 0.82);
-  font-size: 9px;
-  font-weight: 800;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
-}
-
-.battle-hint .hint-keys {
-  color: rgba(190, 196, 236, 0.72);
-}
-
 .paused-banner {
   z-index: 8;
 }
@@ -3061,14 +2945,6 @@ body {
 @media (max-width: 380px) {
   .bp-info {
     width: 94px;
-  }
-
-  .battle-ctrls .icon-btn.wide {
-    padding: 0 6px;
-  }
-
-  .battle-ctrls .icon-btn.wide span {
-    font-size: 8px;
   }
 
   .skill-name {

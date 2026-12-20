@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { COMPANION_MAP } from '../game/companions';
 import { regionRevealedPct } from '../game/engine';
@@ -154,10 +154,6 @@ export function WorldScreen() {
 
   const mountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<WorldView2D | null>(null);
-  const joyRef = useRef<HTMLDivElement>(null);
-  const thumbRef = useRef<HTMLDivElement>(null);
-  const joyId = useRef<number | null>(null);
-  const keyVec = useRef({ x: 0, y: 0 });
   const [sheetOpen, setSheetOpen] = useState(false);
 
   useEffect(() => {
@@ -187,7 +183,6 @@ export function WorldScreen() {
       if (heldKeys.has('d') || heldKeys.has('arrowright')) x += 1;
       if (heldKeys.has('w') || heldKeys.has('arrowup')) y -= 1;
       if (heldKeys.has('s') || heldKeys.has('arrowdown')) y += 1;
-      keyVec.current = { x, y };
       viewRef.current?.setInput(x, y);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -229,63 +224,13 @@ export function WorldScreen() {
   const cdef = COMPANION_MAP[region.companion.id];
   const goalsDone = [hasCompanion, hasStatue, cleared].filter(Boolean).length;
 
-  const applyJoy = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const el = joyRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const cx = r.left + r.width / 2;
-    const cy = r.top + r.height / 2;
-    const maxR = r.width * 0.3;
-    let dx = e.clientX - cx;
-    let dy = e.clientY - cy;
-    const d = Math.hypot(dx, dy);
-    if (d > maxR) {
-      dx = (dx / d) * maxR;
-      dy = (dy / d) * maxR;
-    }
-    if (thumbRef.current) thumbRef.current.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-    let vx = dx / maxR;
-    let vy = dy / maxR;
-    const m = Math.hypot(vx, vy);
-    const dead = 0.16;
-    if (m < dead) {
-      vx = 0;
-      vy = 0;
-    } else {
-      const k = (m - dead) / (1 - dead) / m;
-      vx *= k;
-      vy *= k;
-    }
-    if (keyVec.current.x === 0 && keyVec.current.y === 0) viewRef.current?.setInput(vx, vy);
-  };
-
-  const joyDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (joyId.current !== null) return;
-    joyId.current = e.pointerId;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Capture is best-effort.
-    }
-    applyJoy(e);
-  };
-  const joyMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (joyId.current !== e.pointerId) return;
-    applyJoy(e);
-  };
-  const joyEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (joyId.current !== e.pointerId) return;
-    joyId.current = null;
-    if (thumbRef.current) thumbRef.current.style.transform = 'translate(0px, 0px)';
-    viewRef.current?.setInput(keyVec.current.x, keyVec.current.y);
-  };
-
   return (
     <div
       className="world3d"
       style={{ background: `linear-gradient(180deg, ${theme.sky[0]} 0%, ${theme.sky[1]} 48%, ${theme.sky[2]} 100%)` }}
     >
-      <div className="world3d-mount" ref={mountRef} />
+      {/* Tap to walk. Dragging must not pan the camera, so re-center it on every pointer move. */}
+      <div className="world3d-mount" ref={mountRef} onPointerMove={() => viewRef.current?.resetCamera()} />
 
       <div className="world3d-hud">
         <div className="world3d-top">
@@ -352,28 +297,6 @@ export function WorldScreen() {
             );
           })}
         </div>
-      </div>
-
-      <div className="world3d-bottom">
-        <div
-          className="world3d-joy"
-          ref={joyRef}
-          onPointerDown={joyDown}
-          onPointerMove={joyMove}
-          onPointerUp={joyEnd}
-          onPointerCancel={joyEnd}
-          aria-label="Move"
-        >
-          <div className="joy-ring" />
-          <div className="joy-thumb" ref={thumbRef} />
-        </div>
-        <div className="world3d-hint">
-          <Icon name="compass" size={12} />
-          <span>Tap to walk · Drag to pan<span className="hint-keys"> · WASD</span></span>
-        </div>
-        <button className="world3d-cam" onClick={() => viewRef.current?.resetCamera()} title="Center camera" aria-label="Center camera">
-          <Icon name="compass" size={18} />
-        </button>
       </div>
 
       {sheetOpen && (
