@@ -16,7 +16,7 @@ export function TopBar() {
     <header className="topbar">
       <div className="topbar-main">
         <div className={`avatar-ring cls-${p.cls}`}>
-          <Icon name={p.cls === 'sword' ? 'sword' : 'staff'} size={22} />
+          <img className="avatar-art" src={p.cls === 'sword' ? '/art/hero-sword.webp' : '/art/hero-staff.webp'} alt="" />
         </div>
         <div className="topbar-id">
           <div className="topbar-name">

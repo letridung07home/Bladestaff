@@ -38,18 +38,21 @@ export function DialogueModal({ dialogue }: { dialogue: DialogueState }) {
 
   return (
     <div className="modal-backdrop modal-dialogue" onClick={advance}>
+      <div className="dialogue-art" aria-hidden="true" />
       <div className="dialogue-card" onClick={(e) => e.stopPropagation()}>
-        {dialogue.title && <div className="kicker center">{dialogue.title}</div>}
+        {dialogue.title && <div className="kicker center dialogue-kicker">{dialogue.title}</div>}
         <div className="dialogue-stage">
-          {line.portrait ? (
-            <img className="dialogue-portrait" src={line.portrait} alt={line.speaker} />
-          ) : (
-            <div className="dialogue-portrait placeholder">
-              <Icon name="sparkle" size={36} />
-            </div>
-          )}
+          <div className="dialogue-portrait-wrap">
+            {line.portrait ? (
+              <img className="dialogue-portrait" src={line.portrait} alt={line.speaker} />
+            ) : (
+              <div className="dialogue-portrait placeholder">
+                <Icon name="sparkle" size={44} />
+              </div>
+            )}
+            <div className="dialogue-name-plate">{line.speaker}</div>
+          </div>
           <div className="dialogue-bubble">
-            <div className="dialogue-speaker">{line.speaker}</div>
             <p className="dialogue-text">{line.text}</p>
           </div>
         </div>
@@ -120,10 +123,13 @@ export function RecruitModal({ companionId }: { companionId: string }) {
   const el = ELEMENT_INFO[def.element];
   return (
     <Modal className="recruit-modal">
-      <div className="kicker center">New Companion</div>
-      <div className="recruit-portrait-wrap">
-        <img className="recruit-portrait" src={def.portrait} alt={def.name} />
-        <div className="recruit-glow" style={{ background: `radial-gradient(circle, ${def.color}55, transparent 70%)` }} />
+      <div className="recruit-banner" style={{ backgroundImage: `url(${def.portrait})` }}>
+        <div className="recruit-banner-shade" />
+        <div className="kicker center">New Companion</div>
+        <div className="recruit-portrait-wrap">
+          <div className="recruit-glow" style={{ background: `radial-gradient(circle, ${def.color}66, transparent 70%)` }} />
+          <img className="recruit-portrait" src={def.portrait} alt={def.name} />
+        </div>
       </div>
       <h2 className="modal-title center">{def.name}</h2>
       <div className="center muted">{def.title}</div>
@@ -171,7 +177,10 @@ export function RegionClearModal({ info }: { info: RegionClearInfo }) {
     <Modal className="region-clear-modal">
       <div className="clear-banner" style={{ backgroundImage: `url(${region.art})` }}>
         <div className="clear-banner-shade" />
-        <div className="clear-crown"><Icon name="crown" size={26} /></div>
+        <div className="clear-crown">
+          <img src="/art/victory.webp" alt="" aria-hidden="true" />
+          <span><Icon name="crown" size={16} /></span>
+        </div>
         <div className="kicker center">Region Cleared</div>
         <h2 className="modal-title center">{region.name}</h2>
         <p className="clear-sub">The {region.boss.name} Hieromon has fallen.</p>
@@ -208,14 +217,18 @@ export function RegionClearModal({ info }: { info: RegionClearInfo }) {
 function GachaCard({ result, index }: { result: GachaResult; index: number }) {
   const { skill, isNew, refund } = result;
   const el = ELEMENT_INFO[skill.element];
+  const beam = skill.rarity === 'epic' || skill.rarity === 'legendary';
   return (
     <div
-      className={`gacha-card r-${skill.rarity}`}
-      style={{ ['--rc' as string]: RARITY_COLOR[skill.rarity], animationDelay: `${Math.min(index, 9) * 70}ms` }}
+      className={`gacha-card r-${skill.rarity} ${beam ? 'has-beam' : ''}`}
+      style={{ ['--rc' as string]: RARITY_COLOR[skill.rarity], ['--i' as string]: index }}
     >
+      {beam && <span className="gacha-card-beam" aria-hidden="true" />}
       {isNew ? <span className="gacha-new">NEW</span> : <span className="gacha-dupe">+{refund} <Icon name="gem" size={10} /></span>}
       <div className="gacha-ico" style={{ color: el.color }}>
+        <span className="gacha-ico-ring" />
         <Icon name={skill.icon} size={26} />
+        <span className="gacha-el"><Icon name={el.icon} size={9} /> {el.name}</span>
       </div>
       <div className="gacha-name">{skill.name}</div>
       <div className="gacha-rarity" style={{ color: RARITY_COLOR[skill.rarity] }}>{RARITY_NAME[skill.rarity]}</div>
@@ -226,14 +239,33 @@ function GachaCard({ result, index }: { result: GachaResult; index: number }) {
   );
 }
 
+const RARITY_ORDER = ['common', 'rare', 'epic', 'legendary'] as const;
+
 export function GachaRevealModal({ reveal }: { reveal: GachaReveal }) {
-  const best = reveal.results.reduce((acc, r) => Math.max(acc, ['common', 'rare', 'epic', 'legendary'].indexOf(r.skill.rarity)), 0);
-  const bestName = ['common', 'rare', 'epic', 'legendary'][best];
+  const best = reveal.results.reduce((acc, r) => Math.max(acc, RARITY_ORDER.indexOf(r.skill.rarity)), 0);
+  const bestName = RARITY_ORDER[best];
+  const newCount = reveal.results.filter((r) => r.isNew).length;
+  const refundTotal = reveal.results.reduce((a, r) => a + (r.isNew ? 0 : r.refund), 0);
   return (
     <div className="modal-backdrop gacha-backdrop">
       <div className={`gacha-panel best-${bestName}`}>
-        <div className="kicker center">Skill Altar</div>
-        <h2 className="modal-title center">Summon Results</h2>
+        {best >= 2 && (
+          <div className="gacha-beam-field" aria-hidden="true">
+            {Array.from({ length: best === 3 ? 11 : 7 }).map((_, i) => (
+              <i key={i} style={{ ['--b' as string]: i, ['--n' as string]: best === 3 ? 11 : 7 }} />
+            ))}
+          </div>
+        )}
+        <div className="gacha-head">
+          <div className="kicker center">Skill Altar</div>
+          <h2 className="modal-title center">Summon Results</h2>
+          <div className="gacha-summary">
+            <span><Icon name="summon" size={11} /> {reveal.count} pull{reveal.count === 1 ? '' : 's'}</span>
+            <span className="new"><Icon name="sparkle" size={11} /> {newCount} new</span>
+            {refundTotal > 0 && <span className="dupe"><Icon name="gem" size={11} /> +{refundTotal} refunded</span>}
+            {best >= 1 && <span className={`best-tag ${bestName}`}>{RARITY_NAME[bestName]} best</span>}
+          </div>
+        </div>
         <div className={`gacha-grid ${reveal.count === 1 ? 'single' : 'many'}`}>
           {reveal.results.map((r, i) => (
             <GachaCard key={i} result={r} index={i} />

@@ -91,7 +91,7 @@ p {
   content: '';
   position: absolute;
   inset: -40px;
-  background: url('/art/title.png') center 30% / cover no-repeat;
+  background: url('/art/title.webp') center 30% / cover no-repeat;
   opacity: 0.16;
   filter: blur(22px) saturate(1.1);
 }

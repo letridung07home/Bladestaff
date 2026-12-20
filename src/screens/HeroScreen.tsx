@@ -39,6 +39,11 @@ const TABS: { id: HeroTab; label: string; icon: 'person' | 'sparkle' | 'shield' 
   { id: 'gear', label: 'Gear', icon: 'shield' },
 ];
 
+const HERO_ART: Record<HeroClass, string> = {
+  sword: '/art/hero-sword.webp',
+  staff: '/art/hero-staff.webp',
+};
+
 const CLASS_INFO: Record<HeroClass, { name: string; tag: string; blurb: string }> = {
   sword: { name: 'Warrior', tag: 'Melee · Sturdy', blurb: '+15% HP, +12% DEF. Basic attack hits an adjacent foe.' },
   staff: { name: 'Mage', tag: 'Ranged · Burst', blurb: '+12% ATK, +1 SPD. Basic attack hits from 3 tiles away.' },
@@ -90,9 +95,11 @@ function Overview() {
 
   return (
     <>
-      <section className="card hero-card">
-        <div className={`hero-emblem cls-${p.cls}`}>
-          <Icon name={p.cls === 'sword' ? 'sword' : 'staff'} size={30} />
+      <section className={`card hero-card hero-card-${p.cls}`}>
+        <div className="hero-card-art" style={{ backgroundImage: `url(${HERO_ART[p.cls]})` }}>
+          <span className={`hero-emblem cls-${p.cls}`}>
+            <Icon name={p.cls === 'sword' ? 'sword' : 'staff'} size={17} />
+          </span>
         </div>
         <div className="hero-card-body">
           <div className="hero-name">
@@ -119,26 +126,30 @@ function Overview() {
             const ult = HERO_ULT[c];
             return (
               <button key={c} className={`class-card ${c} ${active ? 'active' : ''}`} onClick={() => actions.switchClass(c)}>
-                <div className="class-top">
-                  <span className="class-ico"><Icon name={c === 'sword' ? 'sword' : 'staff'} size={20} /></span>
-                  <div className="class-title">
-                    <b>{info.name}</b>
-                    <span>{info.tag}</span>
+                <div className="class-art" style={{ backgroundImage: `url(${HERO_ART[c]})` }}>
+                  <span className="class-ico"><Icon name={c === 'sword' ? 'sword' : 'staff'} size={14} /></span>
+                </div>
+                <div className="class-main">
+                  <div className="class-top">
+                    <div className="class-title">
+                      <b>{info.name}</b>
+                      <span>{info.tag}</span>
+                    </div>
+                    {active && (
+                      <span className="class-on">
+                        <Icon name="check" size={11} strokeWidth={3} />
+                      </span>
+                    )}
                   </div>
-                  {active && (
-                    <span className="class-on">
-                      <Icon name="check" size={11} strokeWidth={3} />
-                    </span>
-                  )}
+                  <div className="class-blurb">{info.blurb}</div>
+                  <div className="class-line">
+                    <Icon name={basic.icon} size={12} /> <b>{basic.name}</b> — {basic.power * 100}% ATK, range {basic.range}
+                  </div>
+                  <div className="class-line">
+                    <Icon name={ult.icon} size={12} /> <b>{ult.name}</b> — ultimate, all foes
+                  </div>
+                  <div className="class-cta">{active ? 'Current class' : 'Tap to switch'}</div>
                 </div>
-                <div className="class-blurb">{info.blurb}</div>
-                <div className="class-line">
-                  <Icon name={basic.icon} size={12} /> <b>{basic.name}</b> — {basic.power * 100}% ATK, range {basic.range}
-                </div>
-                <div className="class-line">
-                  <Icon name={ult.icon} size={12} /> <b>{ult.name}</b> — ultimate, all foes
-                </div>
-                <div className="class-cta">{active ? 'Current class' : 'Tap to switch'}</div>
               </button>
             );
           })}
@@ -196,7 +207,12 @@ function Overview() {
             const el = ELEMENT_INFO[def.element];
             return (
               <div key={def.id} className={`comp-row ${inParty ? 'in-party' : ''}`}>
-                <img className="comp-portrait" src={def.portrait} alt={def.name} />
+                <div className="comp-portrait-wrap">
+                  <img className="comp-portrait" src={def.portrait} alt={def.name} />
+                  <span className="comp-el" style={{ color: el.color, borderColor: `${el.color}88` }}>
+                    <Icon name={el.icon} size={10} />
+                  </span>
+                </div>
                 <div className="comp-info">
                   <div className="comp-name">
                     {def.name} <span>{def.title}</span>
@@ -335,6 +351,7 @@ function SkillsTab() {
                 }}
               >
                 <span className="slot-no">Slot {i + 1}</span>
+                {unlocked && def && <span className="slot-rarity">{RARITY_NAME[def.rarity]}</span>}
                 <span className="slot-ico">
                   <Icon name={unlocked ? (def ? def.icon : 'sparkle') : 'lock'} size={22} />
                 </span>
@@ -447,6 +464,7 @@ function GearTab() {
                 onClick={() => setSel(slot)}
               >
                 <span className="gear-slot-label">{GEAR_SLOT_INFO[slot].name}</span>
+                {it && !isLocked && <span className="gear-slot-rarity" style={{ color: RARITY_COLOR[it.rarity] }}>{RARITY_NAME[it.rarity]}</span>}
                 <span className="gear-slot-ico">
                   <Icon name={it ? it.icon : isLocked ? 'lock' : GEAR_SLOT_INFO[slot].icon} size={20} />
                 </span>
