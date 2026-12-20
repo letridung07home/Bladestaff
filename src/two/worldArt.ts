@@ -129,74 +129,260 @@ function floatingIsle(ctx: Ctx, x: number, y: number, s: number, th: Theme2D, se
   ctx.restore();
 }
 
-/** Painted sky, drifting clouds, floating islets and region skyline. Runs in screen space. */
+/** Small lush island with beach, foam ring and trees floating in the turquoise sea. */
+function seaIsle(ctx: Ctx, x: number, y: number, s: number, seed: number, t: number, tone: string): void {
+  // Region-flavoured island greenery so each sea keeps its own identity.
+  const cap =
+    tone === 'cinder'
+      ? ['#ffd59a', '#ea8f50', '#b85a33']
+      : tone === 'aqualis'
+        ? ['#b4e9f4', '#69c3da', '#3d8fae']
+        : tone === 'loong'
+          ? ['#dcf3a6', '#93d28c', '#4fa77e']
+          : ['#8fe37a', '#58c26a', '#3a9d58'];
+  ctx.save();
+  ctx.translate(x, y + Math.sin(t * 0.45 + seed * 2.1) * 2);
+  ctx.scale(s, s);
+  // Shallow turquoise water halo.
+  const halo = ctx.createRadialGradient(0, 12, 24, 0, 12, 150);
+  halo.addColorStop(0, 'rgba(196,252,242,0.6)');
+  halo.addColorStop(0.55, 'rgba(140,240,232,0.3)');
+  halo.addColorStop(1, 'rgba(130,232,230,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.ellipse(0, 12, 150, 66, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Foam ring.
+  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
+  ctx.lineWidth = 3.5;
+  ctx.setLineDash([26, 10, 12, 8]);
+  ctx.beginPath();
+  ctx.ellipse(0, 16, 104, 38, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Sand shelf.
+  ctx.fillStyle = '#f9e7b8';
+  ctx.beginPath();
+  ctx.ellipse(0, 8, 92, 34, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(206,162,92,0.4)';
+  ctx.beginPath();
+  ctx.ellipse(4, 18, 78, 19, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Grass mound.
+  const g = ctx.createLinearGradient(0, -44, 0, 26);
+  g.addColorStop(0, cap[0]);
+  g.addColorStop(0.6, cap[1]);
+  g.addColorStop(1, cap[2]);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(-4, -8, 66, 26, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(38,98,70,0.28)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  // Rock outcrop.
+  ctx.fillStyle = '#b8916a';
+  ctx.beginPath();
+  ctx.moveTo(30, -2);
+  ctx.lineTo(48, -20);
+  ctx.lineTo(66, -6);
+  ctx.lineTo(58, 12);
+  ctx.lineTo(36, 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.beginPath();
+  ctx.moveTo(30, -2);
+  ctx.lineTo(48, -20);
+  ctx.lineTo(54, -10);
+  ctx.lineTo(38, 4);
+  ctx.closePath();
+  ctx.fill();
+  // Trees.
+  const trees: [number, number, number][] = [
+    [-36, -8, 30],
+    [-6, -24, 38],
+    [-58, -2, 22],
+  ];
+  for (let i = 0; i < trees.length; i++) {
+    const [tx, ty, r] = trees[i];
+    ctx.fillStyle = '#7c5738';
+    ctx.fillRect(tx - 4, ty - 6, 8, 20);
+    const lg = ctx.createRadialGradient(tx - r * 0.35, ty - r * 1.05, 3, tx, ty - r * 0.8, r * 1.5);
+    lg.addColorStop(0, cap[0]);
+    lg.addColorStop(0.55, cap[1]);
+    lg.addColorStop(1, cap[2]);
+    ctx.fillStyle = lg;
+    for (const [cx, cy, cr] of [[-r * 0.5, -r * 0.7, r * 0.62], [r * 0.45, -r * 0.78, r * 0.66], [0, -r * 1.28, r * 0.72], [0, -r * 0.5, r * 0.6]]) {
+      ctx.beginPath();
+      ctx.arc(tx + cx, ty + cy + Math.sin(t * 0.7 + seed + i) * 1.2, cr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,246,180,0.8)';
+    ctx.beginPath();
+    ctx.arc(tx - r * 0.2, ty - r * 1.05, 3.5, 0, Math.PI * 2);
+    ctx.arc(tx + r * 0.36, ty - r * 0.66, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Tiny dock.
+  ctx.fillStyle = '#a97a4a';
+  ctx.fillRect(-8, 22, 40, 6);
+  ctx.fillStyle = '#c79862';
+  ctx.fillRect(-8, 20, 40, 4);
+  for (let i = 0; i < 4; i++) ctx.fillRect(4 + i * 10, 24, 3, 12);
+  ctx.restore();
+}
+
+/** Bright turquoise ocean with parallax waves, lush islets and soft clouds. Runs in screen space. */
+const SEA_PALETTES: Record<string, [string, string, string, string]> = {
+  verdantglade: ['#128fc6', '#1cb1d4', '#34c9d8', '#73e4dd'],
+  cinder: ['#1a6c98', '#2796ac', '#45bfbe', '#efc78a'],
+  aqualis: ['#142f74', '#1e5da0', '#2ea0c0', '#83e4e6'],
+  loong: ['#0f7f9c', '#22b2b4', '#59d6c2', '#c9f3d8'],
+};
+
 export function drawBackdrop(
   ctx: Ctx,
   w: number,
   h: number,
-  th: Theme2D,
+  _th: Theme2D,
   regionId: string,
   t: number,
   camX: number,
   camY: number,
   zoom: number,
 ): void {
-  const sky = ctx.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, th.sky[0]);
-  sky.addColorStop(0.52, th.sky[1]);
-  sky.addColorStop(1, th.sky[2]);
-  ctx.fillStyle = sky;
+  void drawSkyline;
+  void floatingIsle;
+  // Base water gradient, tinted per region.
+  const seaCols = SEA_PALETTES[regionId] ?? SEA_PALETTES.verdantglade;
+  const sea = ctx.createLinearGradient(0, 0, 0, h);
+  sea.addColorStop(0, seaCols[0]);
+  sea.addColorStop(0.32, seaCols[1]);
+  sea.addColorStop(0.7, seaCols[2]);
+  sea.addColorStop(1, seaCols[3]);
+  ctx.fillStyle = sea;
   ctx.fillRect(0, 0, w, h);
 
-  // Sun and glow.
-  const sx = w * 0.76 - camX * zoom * 0.018;
-  const sy = h * 0.16 - camY * zoom * 0.012;
-  const sg = ctx.createRadialGradient(sx, sy, 4, sx, sy, Math.max(w, h) * 0.52);
-  sg.addColorStop(0, th.sunGlow);
-  sg.addColorStop(0.4, 'rgba(255,255,255,0.16)');
-  sg.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = sg;
-  ctx.fillRect(0, 0, w, h);
-  ctx.beginPath();
-  ctx.arc(sx, sy, 34, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,252,235,0.75)';
-  ctx.fill();
-
-  // Region skyline silhouettes.
-  drawSkyline(ctx, w, h, th, regionId, t, camX, camY);
-
-  // Floating islets (parallax).
-  const par = 0.07;
-  for (let i = 0; i < 4; i++) {
-    const bx = ((i * 197 + 90 - camX * zoom * par * (1 + i * 0.15)) % (w + 300) + (w + 300)) % (w + 300) - 150;
-    const by = h * (0.2 + i * 0.075) - camY * zoom * 0.025 + Math.sin(t * 0.5 + i * 1.7) * 7;
-    floatingIsle(ctx, bx, by, 0.42 + (i % 3) * 0.11, th, i);
+  // Region mood light: sunset for Cinder, moon glow for Aqualis, golden haze for Loong.
+  if (regionId !== 'verdantglade') {
+    const mood = ctx.createRadialGradient(w * 0.78, h * 0.06, 10, w * 0.78, h * 0.06, Math.max(w, h) * 0.75);
+    if (regionId === 'cinder') {
+      mood.addColorStop(0, 'rgba(255,176,96,0.34)');
+      mood.addColorStop(0.5, 'rgba(255,150,80,0.1)');
+    } else if (regionId === 'aqualis') {
+      mood.addColorStop(0, 'rgba(170,214,255,0.34)');
+      mood.addColorStop(0.5, 'rgba(140,190,255,0.1)');
+    } else {
+      mood.addColorStop(0, 'rgba(255,232,150,0.3)');
+      mood.addColorStop(0.5, 'rgba(255,224,140,0.08)');
+    }
+    mood.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = mood;
+    ctx.fillRect(0, 0, w, h);
   }
 
-  // Distant cloud bands.
-  const drift = t * 6;
-  softCloud(ctx, ((w * 0.18 + drift - camX * zoom * 0.05) % (w + 360) + (w + 360)) % (w + 360) - 180, h * 0.86, 1.3, th.cloud, th.cloudShade, 0.75);
-  softCloud(ctx, ((w * 0.86 + drift * 0.7 - camX * zoom * 0.04) % (w + 360) + (w + 360)) % (w + 360) - 180, h * 0.68, 1.05, th.cloud, th.cloudShade, 0.58);
-  softCloud(ctx, ((w * 0.48 + drift * 1.2) % (w + 360) + (w + 360)) % (w + 360) - 180, h * 0.97, 1.5, th.cloud, th.cloudShade, 0.8);
+  // Soft sunlit pools.
+  ctx.save();
+  for (let i = 0; i < 5; i++) {
+    const px = ((i * 0.27 + 0.1) * w + Math.sin(t * 0.2 + i) * 16 - camX * zoom * 0.03 + w * 4) % (w + 200) - 100;
+    const py = ((i * 0.37 + 0.14) * h - camY * zoom * 0.03 + h * 4) % h;
+    const rg = ctx.createRadialGradient(px, py, 10, px, py, 190);
+    rg.addColorStop(0, 'rgba(190,250,244,0.26)');
+    rg.addColorStop(1, 'rgba(190,250,244,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(px - 200, py - 200, 400, 400);
+  }
+  ctx.restore();
 
-  // Light rays.
+  // Rolling wave bands (parallax against the camera).
+  const ox = -camX * zoom * 0.06;
+  const oy = -camY * zoom * 0.06;
+  const span = h + 240;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let b = 0; b < 10; b++) {
+    const baseY = (((b * 132 + 30 + oy) % span) + span) % span - 120;
+    ctx.beginPath();
+    for (let x = -40; x <= w + 40; x += 24) {
+      const yy = baseY + Math.sin((x - ox + b * 90 + t * 12) * 0.016) * 15 + Math.sin((x + ox * 0.5 - t * 8) * 0.036 + b) * 5;
+      if (x === -40) ctx.moveTo(x, yy);
+      else ctx.lineTo(x, yy);
+    }
+    if (b % 2 === 0) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.24)';
+      ctx.lineWidth = 3.5;
+    } else {
+      ctx.strokeStyle = 'rgba(8,104,150,0.16)';
+      ctx.lineWidth = 9;
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Glittering wave crests.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 46; i++) {
+    const bx = ((i * 173.7) % (w + 80)) - 40;
+    const by = (((i * 311.9) % h) + oy * 1.4 + span * 3) % h;
+    const len = 8 + (i % 4) * 4;
+    const a = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.6 + i * 1.7));
+    ctx.globalAlpha = a;
+    ctx.lineWidth = 2.2;
+    const xx = (((bx + ox * 1.3) % (w + 80)) + (w + 80)) % (w + 80) - 40;
+    ctx.beginPath();
+    ctx.moveTo(xx - len, by);
+    ctx.quadraticCurveTo(xx, by - 4, xx + len, by);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Lush islets with parallax wrapping.
+  const isles: { u: number; v: number; s: number; seed: number }[] = [
+    { u: 0.12, v: 0.14, s: 0.62, seed: 1.2 },
+    { u: 0.86, v: 0.22, s: 0.52, seed: 2.6 },
+    { u: 0.76, v: 0.84, s: 0.7, seed: 3.1 },
+    { u: 0.08, v: 0.78, s: 0.56, seed: 4.4 },
+    { u: 0.52, v: 0.05, s: 0.4, seed: 5.8 },
+    { u: 0.94, v: 0.56, s: 0.46, seed: 6.3 },
+  ];
+  for (const il of isles) {
+    const par = 0.07 * (0.55 + il.seed * 0.08);
+    const wx = w + 420;
+    const wy = h + 360;
+    const x = ((((il.u * w - camX * zoom * par) % wx) + wx) % wx) - 210;
+    const y = ((((il.v * h - camY * zoom * par) % wy) + wy) % wy) - 180;
+    // Skip islets that would hide right behind screen-center HUD-heavy areas.
+    seaIsle(ctx, x, y, il.s * (0.78 + zoom * 0.22), il.seed, t, regionId);
+  }
+
+  // High soft clouds drifting slowly.
+  const drift = t * 5;
+  const cw = w + 340;
+  softCloud(ctx, (((w * 0.2 + drift - camX * zoom * 0.05) % cw) + cw) % cw - 170, h * 0.09, 0.86, '#ffffff', '#d8f1fa', 0.66);
+  softCloud(ctx, (((w * 0.8 + drift * 0.7 - camX * zoom * 0.04) % cw) + cw) % cw - 170, h * 0.44, 0.76, '#ffffff', '#d8f1fa', 0.5);
+  softCloud(ctx, (((w * 0.45 + drift * 1.1) % cw) + cw) % cw - 170, h * 0.93, 1.0, '#ffffff', '#d8f1fa', 0.62);
+
+  // Warm sun rays from the top-left.
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.translate(sx, sy);
-  for (let i = 0; i < 7; i++) {
-    const a = 0.9 + i * 0.24 + Math.sin(t * 0.2 + i) * 0.04;
-    ctx.rotate(a / 40);
-    const rg = ctx.createLinearGradient(0, 0, 0, h * 0.85);
-    rg.addColorStop(0, 'rgba(255,250,220,0.14)');
-    rg.addColorStop(1, 'rgba(255,250,220,0)');
+  const sx = w * 0.12;
+  const sy = -h * 0.04;
+  for (let i = 0; i < 5; i++) {
+    const spread = 0.5 + i * 0.11;
+    const rg = ctx.createLinearGradient(sx, sy, sx + Math.cos(spread) * h, sy + Math.sin(spread) * h);
+    rg.addColorStop(0, 'rgba(255,250,214,0.16)');
+    rg.addColorStop(1, 'rgba(255,250,214,0)');
     ctx.fillStyle = rg;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-70 - i * 14, h * 0.9);
-    ctx.lineTo(40 - i * 10, h * 0.9);
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + Math.cos(spread - 0.045) * h * 0.9, sy + Math.sin(spread - 0.045) * h * 0.9);
+    ctx.lineTo(sx + Math.cos(spread + 0.05) * h * 0.9, sy + Math.sin(spread + 0.05) * h * 0.9);
     ctx.closePath();
     ctx.fill();
-    ctx.rotate(-a / 40);
   }
   ctx.restore();
 }
@@ -434,53 +620,227 @@ function drawSkyline(ctx: Ctx, w: number, h: number, th: Theme2D, regionId: stri
 
 /** Floating-island cliff, waterfall, roots and underside shadow. Call inside the world transform. */
 export function drawIslandBase(ctx: Ctx, th: Theme2D, regionId: string, t: number): void {
-  const { top, right, bottom, left } = ISLAND;
-  const d = ISLAND_THICK;
-  // Soft drop shadow in the clouds below.
+  const base = ISLAND;
+  // Grow the island footprint so a sandy beach apron and foam ring show around the tiles.
+  const gx = (base.left.x + base.right.x) / 2;
+  const gy = (base.top.y + base.bottom.y) / 2;
+  const ex = 1.082;
+  const grow = (p: Pt, k: number): Pt => ({ x: gx + (p.x - gx) * ex * k, y: gy + (p.y - gy) * ex * k });
+  const top = grow(base.top, 1);
+  const right = grow(base.right, 1);
+  const bottom = grow(base.bottom, 1);
+  const left = grow(base.left, 1);
+  const d = ISLAND_THICK + 4;
+
+  // Rounded diamond outline: soft corners make the island read as organic land, not a board.
+  const roundDiamond = (pts: Pt[], round: number): void => {
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const p = pts[i];
+      const prev = pts[(i + 3) % 4];
+      const next = pts[(i + 1) % 4];
+      const a = { x: p.x + (prev.x - p.x) * round, y: p.y + (prev.y - p.y) * round };
+      const b = { x: p.x + (next.x - p.x) * round, y: p.y + (next.y - p.y) * round };
+      if (i === 0) ctx.moveTo(a.x, a.y);
+      else ctx.lineTo(a.x, a.y);
+      ctx.quadraticCurveTo(p.x, p.y, b.x, b.y);
+    }
+    ctx.closePath();
+  };
+
+  // Shallow lagoon halo and broken surf line around the beach.
   ctx.save();
-  ctx.fillStyle = 'rgba(30,50,90,0.16)';
+  const hT = grow(base.top, 1.135);
+  const hR = grow(base.right, 1.135);
+  const hB = grow(base.bottom, 1.135);
+  const hL = grow(base.left, 1.135);
+  const halo = ctx.createLinearGradient(0, hT.y - 20, 0, hB.y + 40);
+  halo.addColorStop(0, 'rgba(186,250,242,0.52)');
+  halo.addColorStop(1, 'rgba(120,232,230,0.26)');
+  ctx.fillStyle = halo;
+  roundDiamond([hT, hR, hB, hL], 0.22);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = 3.5;
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([22, 15, 9, 13]);
+  ctx.lineDashOffset = -t * 14;
+  roundDiamond([grow(base.top, 1.1), grow(base.right, 1.1), grow(base.bottom, 1.1), grow(base.left, 1.1)], 0.2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Narrow sandy beach fringe.
+  ctx.save();
+  roundDiamond([top, right, bottom, left], 0.14);
+  const sand = ctx.createLinearGradient(0, top.y, 0, bottom.y);
+  sand.addColorStop(0, '#fdf1cc');
+  sand.addColorStop(0.5, '#f8e2ab');
+  sand.addColorStop(1, '#ebc684');
+  ctx.fillStyle = sand;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(146,106,64,0.45)';
+  ctx.lineWidth = 3.5;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  // Wet-sand edge on the two front faces.
+  ctx.strokeStyle = 'rgba(198,146,82,0.36)';
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.ellipse((right.x + left.x) / 2 - 10, bottom.y + 96, 520, 70, -0.05, 0, Math.PI * 2);
+  ctx.moveTo(right.x - 26, right.y + 2);
+  ctx.lineTo(bottom.x, bottom.y - 8);
+  ctx.lineTo(left.x + 26, left.y + 2);
+  ctx.stroke();
+  // Shells and pebbles scattered on the beach rim.
+  for (let i = 0; i < 12; i++) {
+    const k = (i + 0.5) / 12;
+    const useRight = i % 2 === 0;
+    const px = useRight ? right.x + (bottom.x - right.x) * k : bottom.x + (left.x - bottom.x) * k;
+    const py = useRight ? right.y + (bottom.y - right.y) * k : bottom.y + (left.y - bottom.y) * k;
+    const nx = useRight ? 12 : -12;
+    const ny = -8 - tRand(i, 4, 2) * 8;
+    ctx.fillStyle = i % 3 === 0 ? '#ff9e8a' : i % 3 === 1 ? '#fff6e2' : '#ffd27a';
+    ctx.strokeStyle = 'rgba(120,80,50,0.3)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(px + nx, py + ny, 4.8, 3, tRand(i, 2, 8) * 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Soft drop shadow on the sea below.
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,88,120,0.22)';
+  ctx.beginPath();
+  ctx.ellipse((right.x + left.x) / 2, bottom.y + d + 22, 540, 70, -0.02, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Visible cliff faces (right-bottom and bottom-left).
-  ctx.beginPath();
-  ctx.moveTo(right.x, right.y);
-  ctx.lineTo(bottom.x, bottom.y);
-  ctx.lineTo(left.x, left.y);
-  ctx.lineTo(left.x, left.y + d);
-  ctx.lineTo(bottom.x, bottom.y + d);
-  ctx.lineTo(right.x, right.y + d);
-  ctx.closePath();
-  const cg = ctx.createLinearGradient(0, 0, 0, bottom.y + d);
+  // Painterly earthen cliff with a smooth rounded underside and lush overhanging grass.
+  const R2 = { x: right.x, y: right.y + 4 };
+  const B2 = { x: bottom.x, y: bottom.y - 2 };
+  const L2 = { x: left.x, y: left.y + 4 };
+  const R3 = { x: R2.x, y: R2.y + d };
+  const B3 = { x: B2.x, y: B2.y + d + 8 };
+  const L3 = { x: L2.x, y: L2.y + d };
+  // Pull the two lower corners of the rounded apex inward along each edge.
+  const edgePoint = (a: Pt, b: Pt, fromB: number): Pt => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const k = Math.min(0.42, fromB / len);
+    return { x: b.x + (a.x - b.x) * k, y: b.y + (a.y - b.y) * k };
+  };
+  const A1 = edgePoint(L3, B3, 96);
+  const A2 = edgePoint(R3, B3, 110);
+  const cliffPath = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(R2.x, R2.y);
+    ctx.lineTo(B2.x, B2.y);
+    ctx.lineTo(L2.x, L2.y);
+    ctx.lineTo(L3.x, L3.y);
+    ctx.lineTo(A1.x, A1.y);
+    ctx.quadraticCurveTo(B3.x - 30, B3.y, B3.x - 10, B3.y);
+    ctx.quadraticCurveTo(B3.x + 14, B3.y - 2, A2.x, A2.y);
+    ctx.lineTo(R3.x, R3.y);
+    ctx.closePath();
+  };
+  ctx.save();
+  cliffPath();
+  const cg = ctx.createLinearGradient(0, bottom.y - 110, 0, bottom.y + d + 10);
   cg.addColorStop(0, th.cliff[0]);
-  cg.addColorStop(0.45, th.cliff[1]);
+  cg.addColorStop(0.42, th.cliff[1]);
   cg.addColorStop(1, th.cliff[2]);
   ctx.fillStyle = cg;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(48,36,62,0.55)';
-  ctx.lineWidth = 5;
+  cliffPath();
+  ctx.clip();
+  // Soft alternating rock faces, then scattered boulders and soil pockets.
+  const face = (a: Pt, b: Pt, seedBase: number): void => {
+    const n = 6;
+    for (let i = 0; i < n; i++) {
+      const k0 = i / n;
+      const k1 = (i + 1) / n;
+      const p0 = { x: a.x + (b.x - a.x) * k0, y: a.y + (b.y - a.y) * k0 };
+      const p1 = { x: a.x + (b.x - a.x) * k1, y: a.y + (b.y - a.y) * k1 };
+      const d0 = d * (1.02 + tRand(i, seedBase, 71) * 0.3);
+      const d1 = d * (1.02 + tRand(i + 1, seedBase, 72) * 0.3);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y - 6);
+      ctx.lineTo(p1.x + (i % 2 ? 3 : -3), p1.y - 6);
+      ctx.lineTo(p1.x + (i % 2 ? 1 : -1), p1.y + d1 + 8);
+      ctx.lineTo(p0.x, p0.y + d0 + 8);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,244,220,0.08)' : 'rgba(18,16,44,0.13)';
+      ctx.fill();
+    }
+  };
+  face(R2, B2, 3);
+  face(B2, L2, 7);
+  // Left face sits in cooler shade.
+  ctx.fillStyle = 'rgba(14,14,44,0.2)';
+  ctx.beginPath();
+  ctx.moveTo(B2.x, B2.y);
+  ctx.lineTo(L2.x, L2.y);
+  ctx.lineTo(L2.x, L2.y + d + 14);
+  ctx.lineTo(B2.x, B2.y + d + 20);
+  ctx.closePath();
+  ctx.fill();
+  // Embedded boulders and dark soil crevices.
+  for (let i = 0; i < 18; i++) {
+    const onRight = i % 2 === 0;
+    const tt = 0.08 + tRand(i, 2, 81) * 0.84;
+    const a = onRight ? R2 : B2;
+    const b = onRight ? B2 : L2;
+    const px = a.x + (b.x - a.x) * tt;
+    const py = a.y + (b.y - a.y) * tt + d * (0.34 + tRand(i, 3, 82) * 0.5);
+    const rx = 14 + tRand(i, 4, 83) * 22;
+    const ry = rx * (0.5 + tRand(i, 5, 84) * 0.25);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,244,222,0.14)' : 'rgba(20,16,40,0.16)';
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx, ry, tRand(i, 6, 85) * 1.2 - 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Darker gradient toward the underside for depth.
+  const shade = ctx.createLinearGradient(0, bottom.y, 0, bottom.y + d + 14);
+  shade.addColorStop(0, 'rgba(16,12,36,0)');
+  shade.addColorStop(1, 'rgba(16,12,36,0.34)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(right.x - 900, bottom.y - 120, 1800, d + 260);
+  ctx.restore();
+
+  // Outline and lush grass tufts spilling over the cliff rim.
+  ctx.save();
+  cliffPath();
+  ctx.strokeStyle = 'rgba(44,34,58,0.42)';
+  ctx.lineWidth = 4;
   ctx.lineJoin = 'round';
   ctx.stroke();
-
-  // Rock strata following the two visible faces.
-  ctx.save();
-  ctx.lineCap = 'round';
-  const strata: [number, number, string][] = [
-    [0.22, 0.018, 'rgba(255,255,255,0.16)'],
-    [0.48, 0.016, 'rgba(40,26,44,0.22)'],
-    [0.74, 0.02, 'rgba(30,20,40,0.26)'],
-  ];
-  for (const [k, w, col] of strata) {
-    ctx.strokeStyle = col;
-    ctx.lineWidth = w * 100;
+  for (let i = 0; i < 34; i++) {
+    const onRight = i < 17;
+    const tt = (onRight ? i : i - 17) / 16;
+    const a = onRight ? R2 : B2;
+    const b = onRight ? B2 : L2;
+    const px = a.x + (b.x - a.x) * tt;
+    const py = a.y + (b.y - a.y) * tt;
+    const r = 9 + tRand(i, 5, 31) * 9;
+    ctx.fillStyle = i % 3 === 0 ? th.foliage[1] : i % 3 === 1 ? th.grass[2] : th.grass[1];
+    ctx.globalAlpha = 0.9;
     ctx.beginPath();
-    ctx.moveTo(right.x - 20, right.y + k * d + Math.sin(right.y * 0.03 + k * 9) * 6);
-    ctx.quadraticCurveTo((right.x + bottom.x) / 2, (right.y + bottom.y) / 2 + k * d + 8, bottom.x + 8, bottom.y + k * d + Math.sin(k * 13) * 5);
-    ctx.quadraticCurveTo((bottom.x + left.x) / 2, (bottom.y + left.y) / 2 + k * d + 6, left.x + 20, left.y + k * d + Math.cos(k * 7) * 6);
-    ctx.stroke();
+    ctx.ellipse(px, py + 4 + tRand(i, 6, 32) * 8, r, r * 0.56, onRight ? 0.32 : -0.32, 0, Math.PI * 2);
+    ctx.fill();
+    // A few blades hang past the lip.
+    if (i % 2 === 0) {
+      ctx.strokeStyle = th.foliage[0];
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(px, py + 6);
+      ctx.quadraticCurveTo(px + 2, py + 14, px + (onRight ? 4 : -4), py + 18 + tRand(i, 7, 33) * 6);
+      ctx.stroke();
+    }
   }
+  ctx.globalAlpha = 1;
   ctx.restore();
 
   // Hanging roots and vines.
@@ -602,14 +962,16 @@ export function drawTile(
   const r2 = tRand(x, y, 2);
 
   if (!revealed) {
+    // Draw the real terrain, then veil it in pale sea mist (SxS shows the whole island).
+    drawTile(ctx, th, regionId, x, y, ch, true, t);
     diamond(ctx, cx, cy);
     const g = ctx.createLinearGradient(cx, cy - TH / 2, cx, cy + TH / 2);
-    g.addColorStop(0, '#e6f1fb');
-    g.addColorStop(1, '#c7dbee');
+    g.addColorStop(0, 'rgba(232,244,252,0.5)');
+    g.addColorStop(1, 'rgba(198,222,242,0.42)');
     ctx.fillStyle = g;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     return;
   }

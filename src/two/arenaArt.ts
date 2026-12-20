@@ -13,14 +13,15 @@ export interface ArenaGeom {
 }
 
 export function arenaGeom(w: number, h: number): ArenaGeom {
+  // The floor lines up with the sunken courtyard plaza in the painted arena art.
   return {
     cx: w / 2,
-    s: Math.min(w / 420, 1.12),
-    horizon: h * 0.35,
-    floorTop: h * 0.425,
-    floorBottom: h * 0.975,
-    topHalf: w * 0.365,
-    botHalf: w * 0.545,
+    s: Math.max(0.82, Math.min(w / 400, 1.12)),
+    horizon: h * 0.34,
+    floorTop: h * 0.485,
+    floorBottom: h * 0.855,
+    topHalf: w * 0.33,
+    botHalf: w * 0.452,
   };
 }
 
