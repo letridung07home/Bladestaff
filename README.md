@@ -17,15 +17,16 @@ Progress saves automatically in the browser (`localStorage` key `bladestaff_save
 ## What is in the game
 
 - **Story start**: Aria and Lyra, the Sword and Staff Twins, pull you into Kanstein.
-- **3D world exploration**: Walk four regions — Verdantglade, Cinder Ridge, Aqualis and Loong Haven —
-  in a real-time 3D scene (three.js) with a follow camera. Each region has a hidden fog of war,
-  treasure chests, dig spots, a Goddess Statue, a recruitable companion and a region Hieromon boss.
-  Tap the ground, drag the joystick, or use WASD / arrow keys to move. Drag on the scene to turn
-  the camera, and tap a foe to walk up and fight. Clearing a boss opens a portal and unlocks the
-  next region.
-- **3D auto-battles**: 8×5 grid fights with your hero and up to two companions, shown in a 3D arena.
-  Tap skills (keys 1–4) or the ultimate (Q / Space) to cast early, toggle auto-skills,
-  pause (P) and pick ×1 / ×2 / ×3 speed. Normal stages can auto-repeat.
+- **2D painted world exploration**: Walk four regions — Verdantglade, Cinder Ridge, Aqualis and
+  Loong Haven — on a floating-island diorama drawn on a 2D canvas with chibi sprites and a follow
+  camera. Each region has a hidden fog of war, treasure chests, dig spots, a Goddess Statue, a
+  recruitable companion and a region Hieromon boss. Tap the ground, drag the joystick, or use
+  WASD / arrow keys to move. Drag on the scene to pan the camera, and tap a foe to walk up and
+  fight. Clearing a boss opens a portal and unlocks the next region.
+- **2D auto-battles**: 8×5 grid fights with your hero and up to two companions, shown on a painted
+  stone courtyard with 2D sprites and skill effects. Tap skills (keys 1–4) or the ultimate
+  (Q / Space) to cast early, toggle auto-skills, pause (P) and pick ×1 / ×2 / ×3 speed. Normal
+  stages can auto-repeat.
 - **Dual-class hero**: Switch between Warrior (sword) and Mage (staff) at any time.
   The class sets your basic attack and ultimate; both Sword and Staff skills can be equipped.
 - **Skill loadout and gacha**: Four slots unlock at Lv 1, 2, 5 and 9. Slots keep their level,
@@ -41,7 +42,8 @@ Progress saves automatically in the browser (`localStorage` key `bladestaff_save
 
 ## Tech
 
-Vite 6, React 18, TypeScript, three.js (3D scene, characters and props are low-poly primitives;
-no external 3D models or textures). Fonts are bundled (`@fontsource/cinzel`, `@fontsource/nunito`).
-All icons are inline SVG. Game logic lives in `src/game/`, 3D views in `src/three/`, screens in
-`src/screens/`.
+Vite 6, React 18, TypeScript. The world, battle arena, chibi characters, monsters, props and
+effects are drawn at runtime on HTML canvas with 2D paths and gradients — no 3D engine and no
+external models. Story illustrations live in `public/art/`. Fonts are bundled
+(`@fontsource/cinzel`, `@fontsource/nunito`). All icons are inline SVG. Game logic lives in
+`src/game/`, 2D views and art in `src/two/`, screens in `src/screens/`.

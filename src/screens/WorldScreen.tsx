@@ -5,8 +5,8 @@ import { regionRevealedPct } from '../game/engine';
 import { actions, getGameState, useGame } from '../game/store';
 import { MAP_H, MAP_W, REGION_MAP, REGION_ORDER, REGIONS } from '../game/world';
 import type { RegionDef, RegionProgress } from '../game/types';
-import { WorldView } from '../three/worldView';
-import { themeFor, type RegionTheme } from '../three/theme';
+import { WorldView2D } from '../two/WorldView2D';
+import { theme2d, type Theme2D } from '../two/theme2d';
 
 function GoalRow({ done, icon, title, sub }: { done: boolean; icon: IconName; title: string; sub: string }) {
   return (
@@ -20,33 +20,31 @@ function GoalRow({ done, icon, title, sub }: { done: boolean; icon: IconName; ti
   );
 }
 
-const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
-
 /** Compact minimap built only from existing region + progress data. */
-function RegionMinimap({ region, prog, theme }: { region: RegionDef; prog: RegionProgress; theme: RegionTheme }) {
+function RegionMinimap({ region, prog, theme }: { region: RegionDef; prog: RegionProgress; theme: Theme2D }) {
   const now = Date.now();
   const tileFill = (ch: string): string => {
     switch (ch) {
       case ',':
-        return hex(theme.grass);
+        return theme.grass[0];
       case 'p':
-        return hex(theme.path);
+        return theme.path[0];
       case '.':
-        return hex(theme.floor);
+        return theme.pillar[0];
       case '~':
-        return region.id === 'loong' ? hex(theme.cloud) : hex(theme.water);
+        return theme.water[0];
       case 'l':
-        return '#ff7a2f';
+        return '#ff8a3c';
       case 't':
-        return hex(theme.leaf[1]);
+        return theme.foliage[1];
       case '^':
       case 'r':
-        return hex(theme.rock);
+        return theme.rock[0];
       case 'k':
       case 'x':
-        return hex(theme.pillar);
+        return theme.pillar[1];
       default:
-        return hex(theme.wall);
+        return theme.pillar[0];
     }
   };
 
@@ -67,7 +65,7 @@ function RegionMinimap({ region, prog, theme }: { region: RegionDef; prog: Regio
 
   return (
     <svg className="mm-svg" viewBox={`0 0 ${MAP_W * 10} ${MAP_H * 10}`} role="img" aria-label={`${region.name} minimap`}>
-      <rect x="0" y="0" width={MAP_W * 10} height={MAP_H * 10} rx="3" fill="rgba(7,10,28,0.72)" />
+      <rect x="0" y="0" width={MAP_W * 10} height={MAP_H * 10} rx="3" fill="rgba(255,249,236,0.82)" />
       {region.map.map((row, y) =>
         row.split('').map((ch, x) => {
           const rev = !!prog.revealed[y * MAP_W + x];
@@ -79,8 +77,8 @@ function RegionMinimap({ region, prog, theme }: { region: RegionDef; prog: Regio
               width="9.3"
               height="9.3"
               rx="2"
-              fill={rev ? tileFill(ch) : 'rgba(17,22,52,0.82)'}
-              opacity={rev ? 0.92 : 0.8}
+              fill={rev ? tileFill(ch) : 'rgba(196,208,226,0.62)'}
+              opacity={rev ? 0.95 : 0.75}
             />
           );
         }),
@@ -89,7 +87,7 @@ function RegionMinimap({ region, prog, theme }: { region: RegionDef; prog: Regio
       {region.map.map((_, y) =>
         _.split('').map((__, x) =>
           prog.revealed[y * MAP_W + x] ? null : (
-            <circle key={`f${x}-${y}`} cx={x * 10 + 5} cy={y * 10 + 5} r="1.1" fill="rgba(190,205,255,0.22)" />
+            <circle key={`f${x}-${y}`} cx={x * 10 + 5} cy={y * 10 + 5} r="1.1" fill="rgba(255,255,255,0.6)" />
           ),
         ),
       )}
@@ -152,10 +150,10 @@ export function WorldScreen() {
   const regionId = p.currentRegion;
   const region = REGION_MAP[regionId];
   const prog = p.regions[regionId];
-  const theme = themeFor(regionId);
+  const theme = theme2d(regionId);
 
   const mountRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<WorldView | null>(null);
+  const viewRef = useRef<WorldView2D | null>(null);
   const joyRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   const joyId = useRef<number | null>(null);
@@ -165,7 +163,7 @@ export function WorldScreen() {
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const view = new WorldView(el);
+    const view = new WorldView2D(el);
     viewRef.current = view;
     return () => {
       viewRef.current = null;
@@ -285,7 +283,7 @@ export function WorldScreen() {
   return (
     <div
       className="world3d"
-      style={{ background: `linear-gradient(180deg, ${theme.skyTop} 0%, ${theme.skyMid} 48%, ${theme.skyBottom} 100%)` }}
+      style={{ background: `linear-gradient(180deg, ${theme.sky[0]} 0%, ${theme.sky[1]} 48%, ${theme.sky[2]} 100%)` }}
     >
       <div className="world3d-mount" ref={mountRef} />
 
@@ -371,7 +369,7 @@ export function WorldScreen() {
         </div>
         <div className="world3d-hint">
           <Icon name="compass" size={12} />
-          <span>Tap to walk · Drag to turn<span className="hint-keys"> · WASD</span></span>
+          <span>Tap to walk · Drag to pan<span className="hint-keys"> · WASD</span></span>
         </div>
         <button className="world3d-cam" onClick={() => viewRef.current?.resetCamera()} title="Center camera" aria-label="Center camera">
           <Icon name="compass" size={18} />

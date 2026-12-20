@@ -5,8 +5,7 @@ import { ELEMENT_INFO, RARITY_COLOR, RARITY_NAME, SKILL_MAP } from '../game/skil
 import { actions, getGameState, useGame } from '../game/store';
 import { REGION_MAP, REGIONS } from '../game/world';
 import type { RegionDef } from '../game/types';
-import { BattleView } from '../three/battleView';
-import { themeFor } from '../three/theme';
+import { BattleView2D } from '../two/BattleView2D';
 import { fmt } from '../ui';
 
 function compText(region: RegionDef, comp: { mob: string; count: number }[]) {
@@ -123,19 +122,18 @@ function BattleHub() {
 }
 
 // ---------------------------------------------------------------------------
-// Arena (3D stage + DOM HUD)
+// Arena (2D stage + DOM HUD)
 // ---------------------------------------------------------------------------
 
 function BattleArena() {
   const s = useGame();
   const b = s.battle!;
   const region = REGION_MAP[b.regionId];
-  const theme = themeFor(region.id);
   const hero = b.units.find((u) => u.hero)!;
   const [shake, setShake] = useState<number | null>(null);
   const shakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<BattleView | null>(null);
+  const viewRef = useRef<BattleView2D | null>(null);
 
   const active = b.status === 'fighting' && !b.paused;
 
@@ -152,11 +150,11 @@ function BattleArena() {
     return () => clearTimeout(id);
   }, [b.status, s.autoRepeat, b.isBoss, b.regionId, b.stageIndex]);
 
-  // Mount the 3D arena once.
+  // Mount the 2D arena once.
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const view = new BattleView(el);
+    const view = new BattleView2D(el);
     viewRef.current = view;
     const st = getGameState();
     if (st.battle && st.player) view.sync(st.battle, REGION_MAP[st.battle.regionId], st.player);
@@ -214,10 +212,7 @@ function BattleArena() {
   const ultDeg = Math.max(0, Math.min(100, hero.ult)) * 3.6;
 
   return (
-    <div
-      className="battle-arena"
-      style={{ background: `linear-gradient(180deg, ${theme.skyTop} 0%, ${theme.skyMid} 46%, ${theme.skyBottom} 100%)` }}
-    >
+    <div className="battle-arena">
       <div className="arena-shade" />
 
       <div className="battle-top">
@@ -264,7 +259,7 @@ function BattleArena() {
             disabled={!ultReady}
             title={`${b.ultMeta.name} — ${b.ultMeta.desc}`}
           >
-            <span className="ult-ring" style={{ background: `conic-gradient(#ffd36b ${ultDeg}deg, rgba(255,255,255,.13) 0deg)` }} />
+            <span className="ult-ring" style={{ background: `conic-gradient(#f0a63c ${ultDeg}deg, rgba(120,96,70,.22) 0deg)` }} />
             <span className="ult-core">
               <Icon name={b.ultMeta.icon} size={22} />
             </span>
@@ -308,7 +303,7 @@ function BattleArena() {
                   {onCd && (
                     <span
                       className="skill-cd"
-                      style={{ background: `conic-gradient(rgba(6,8,22,.84) ${frac * 360}deg, rgba(6,8,22,.28) 0deg)` }}
+                      style={{ background: `conic-gradient(rgba(74,58,44,.62) ${frac * 360}deg, rgba(74,58,44,.14) 0deg)` }}
                     >
                       <b>{Math.ceil(cd)}</b>
                     </span>
