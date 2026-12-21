@@ -200,6 +200,9 @@ export const COMPANION_LOOKS: Record<string, Look> = {
   },
 };
 
+/** Story companion ids, in roster order. Painted companion sprites exist for exactly these ids. */
+export const COMPANION_IDS: readonly string[] = Object.keys(COMPANION_LOOKS);
+
 export function companionLook(id: string): Look {
   return (
     COMPANION_LOOKS[id] ?? {
