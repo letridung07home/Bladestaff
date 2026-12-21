@@ -1,6 +1,6 @@
 import type { IconName } from '../components/Icon';
 import { COMPANION_MAP } from './companions';
-import { DUPE_REFUND, GACHA_POOL, STARTER_SKILLS } from './skills';
+import { DUPE_REFUND, GACHA_POOL, STARTER_SKILLS, getPassive, passiveStatsAt } from './skills';
 import { MAP_H, MAP_W, REGION_MAP, REGION_ORDER, REGIONS } from './world';
 import type {
   BattleRewards,
@@ -10,6 +10,7 @@ import type {
   GearSlot,
   HeroStats,
   MerchantState,
+  PassiveStat,
   PlayerState,
   Rarity,
   RegionDef,
@@ -21,6 +22,10 @@ import type {
 // ---------------------------------------------------------------------------
 
 export const SLOT_UNLOCK = [1, 2, 5, 9];
+export const PASSIVE_SLOT_UNLOCK = [1, 3, 6, 10];
+export const MAX_PASSIVE_SLOTS = PASSIVE_SLOT_UNLOCK.length;
+export const DEFAULT_CAST_ORDER = [0, 1, 2, 3];
+export const MAX_COOLDOWN_REDUCTION = 0.4;
 export const MAX_SLOT_LEVEL = 30;
 export const OFFHAND_UNLOCK = 8;
 export const MAX_PARTY = 2;
@@ -251,6 +256,62 @@ export function regionRevealedPct(p: PlayerState, regionId: string): number {
   return n / rp.revealed.length;
 }
 
+/** Cleans a cast-order list into a permutation of all active slot indices. Missing or invalid entries fall back to slot order. */
+export function normalizeCastOrder(order: unknown): number[] {
+  const out: number[] = [];
+  if (Array.isArray(order)) {
+    for (const v of order) {
+      const n = Number(v);
+      if (Number.isInteger(n) && n >= 0 && n < SLOT_UNLOCK.length && !out.includes(n)) out.push(n);
+    }
+  }
+  for (let i = 0; i < SLOT_UNLOCK.length; i++) {
+    if (!out.includes(i)) out.push(DEFAULT_CAST_ORDER[i]);
+  }
+  return out;
+}
+
+/** Cleans a passives list into 4 entries with known, unique passive ids. Slots locked at `level` are cleared. */
+export function normalizePassives(list: unknown, level?: number): (string | null)[] {
+  const raw: unknown[] = Array.isArray(list) ? list : [];
+  const seen = new Set<string>();
+  return Array.from({ length: MAX_PASSIVE_SLOTS }, (_, i) => {
+    if (level !== undefined && level < PASSIVE_SLOT_UNLOCK[i]) return null;
+    const def = getPassive(raw[i]);
+    if (!def || seen.has(def.id)) return null;
+    seen.add(def.id);
+    return def.id;
+  });
+}
+
+/** Fills fields that old saves do not have: 4 empty passive slots and cast order 1-2-3-4. */
+export function normalizePlayer(p: PlayerState): PlayerState {
+  p.passives = normalizePassives(p.passives, p.level ?? 1);
+  p.castOrder = normalizeCastOrder(p.castOrder);
+  return p;
+}
+
+export function unlockedPassiveSlotCount(level: number): number {
+  return PASSIVE_SLOT_UNLOCK.filter((l) => level >= l).length;
+}
+
+/** Combined bonuses of the equipped passives in unlocked slots, as fractions. */
+export function passiveTotals(p: PlayerState): Record<PassiveStat, number> {
+  const out: Record<PassiveStat, number> = { atk: 0, hp: 0, def: 0, crit: 0, cooldown: 0 };
+  const level = p.level ?? 1;
+  for (const id of normalizePassives(p.passives, level)) {
+    const def = getPassive(id);
+    if (!def) continue;
+    const bonus = passiveStatsAt(def, level);
+    out.atk += bonus.atk ?? 0;
+    out.hp += bonus.hp ?? 0;
+    out.def += bonus.def ?? 0;
+    out.crit += bonus.crit ?? 0;
+    out.cooldown += bonus.cooldown ?? 0;
+  }
+  return out;
+}
+
 export function heroStats(p: PlayerState): HeroStats {
   const l = p.level;
   let hp = 110 + 26 * (l - 1);
@@ -294,19 +355,27 @@ export function heroStats(p: PlayerState): HeroStats {
     crit += c.passive.crit ?? 0;
   }
 
+  const pas = passiveTotals(p);
+  atkPct += pas.atk;
+  hpPct += pas.hp;
+  defPct += pas.def;
+  crit += pas.crit * 100;
+  const cooldownPct = Math.min(MAX_COOLDOWN_REDUCTION, pas.cooldown);
+
   const worldMul = 1 + exploreBonus + statueBonus;
   hp *= (1 + hpPct) * worldMul;
   atk *= (1 + atkPct) * worldMul;
   def *= (1 + defPct) * worldMul;
   crit = Math.min(75, crit);
 
-  const power = Math.round(atk * 4.2 + hp * 0.55 + def * 5 + spd * 3 + crit * 2);
+  const power = Math.round(atk * 4.2 + hp * 0.55 + def * 5 + spd * 3 + crit * 2 + cooldownPct * 300);
   return {
     hp: Math.round(hp),
     atk: Math.round(atk * 10) / 10,
     def: Math.round(def * 10) / 10,
     spd: Math.round(spd * 10) / 10,
     crit: Math.round(crit * 10) / 10,
+    cooldownPct: Math.round(cooldownPct * 1000) / 1000,
     power,
     explorePct,
     exploreBonus,
@@ -585,6 +654,8 @@ export function createNewPlayer(now = Date.now()): PlayerState {
       { skillId: null, level: 1, xp: 0 },
       { skillId: null, level: 1, xp: 0 },
     ],
+    passives: [null, null, null, null],
+    castOrder: [...DEFAULT_CAST_ORDER],
     gear: {},
     inventory: [],
     companionsUnlocked: ['aria', 'lyra'],
@@ -620,6 +691,7 @@ export function loadSave(): { player: PlayerState; savedAt: number } | null {
     const data = JSON.parse(raw);
     const p = data?.player as PlayerState | undefined;
     if (!p || !p.regions || !Array.isArray(p.loadout) || !p.idle || !p.gear) return null;
+    normalizePlayer(p);
     return { player: p, savedAt: typeof data.savedAt === 'number' ? data.savedAt : Date.now() };
   } catch {
     return null;

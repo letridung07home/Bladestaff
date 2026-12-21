@@ -8,8 +8,20 @@ export type SkillType = 'attack' | 'heal' | 'shield' | 'buff';
 export type Targeting = 'single' | 'aoe' | 'all' | 'chain';
 export type GearSlot = 'weapon' | 'helm' | 'armor' | 'boots' | 'offhand';
 export type Screen = 'title' | 'world' | 'battle' | 'hero' | 'summon' | 'idle';
-export type HeroTab = 'overview' | 'skills' | 'gear';
+export type HeroTab = 'overview' | 'skills' | 'passive' | 'gear';
+export type PassiveStat = 'atk' | 'hp' | 'def' | 'crit' | 'cooldown';
 export type Pt = [number, number];
+
+export interface PassiveDef {
+  id: string;
+  name: string;
+  rarity: Rarity;
+  element: Element;
+  icon: IconName;
+  desc: string;
+  /** Stat bonuses are fractions at hero Lv 1: 0.06 = +6% ATK/HP/DEF, +6 CRIT points, or -6% cooldown. */
+  stats: Partial<Record<PassiveStat, { base: number; perLevel: number }>>;
+}
 
 export interface SkillDef {
   id: string;
@@ -160,6 +172,10 @@ export interface PlayerState {
   ore: number;
   ownedSkills: Record<string, number>;
   loadout: LoadoutSlot[];
+  /** Equipped passive skill ids for the 4 passive slots (null = empty). */
+  passives: (string | null)[];
+  /** Loadout slot indices in the order auto-battle casts them. Default [0, 1, 2, 3]. */
+  castOrder: number[];
   gear: Partial<Record<GearSlot, GearItem>>;
   inventory: GearItem[];
   companionsUnlocked: string[];
@@ -181,6 +197,8 @@ export interface HeroStats {
   def: number;
   spd: number;
   crit: number;
+  /** Fraction of cooldown removed by passives (0.05 = 5% shorter cooldowns). */
+  cooldownPct: number;
   power: number;
   explorePct: number;
   exploreBonus: number;

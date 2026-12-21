@@ -1,7 +1,26 @@
 /* Headless checks for maps, gacha pity, progression, and battle balance. Run: npm test */
-import { calculateRewards, bfsPath, createGear, createNewPlayer, gearMainValue, heroStats, idlePending, isWalkable, pullGacha, slotPowerMul } from '../src/game/engine';
-import { createBattle, stepBattle } from '../src/game/battle';
-import { SKILLS, SKILL_MAP } from '../src/game/skills';
+import {
+  PASSIVE_SLOT_UNLOCK,
+  calculateRewards,
+  bfsPath,
+  createGear,
+  createNewPlayer,
+  gearMainValue,
+  heroStats,
+  idlePending,
+  isWalkable,
+  loadSave,
+  normalizeCastOrder,
+  normalizePassives,
+  normalizePlayer,
+  passiveTotals,
+  pullGacha,
+  slotPowerMul,
+  writeSave,
+} from '../src/game/engine';
+import { createBattle, nextAutoCastSlot, stepBattle } from '../src/game/battle';
+import { PASSIVES, PASSIVE_MAP, PASSIVE_STATS, SKILLS, SKILL_MAP, getPassive, passiveStatValue } from '../src/game/skills';
+import { actions, getGameState } from '../src/game/store';
 import { MAP_H, MAP_W, REGION_MAP, REGIONS } from '../src/game/world';
 import type { GearSlot, HeroClass, PlayerState, Rarity } from '../src/game/types';
 
@@ -154,7 +173,264 @@ for (const region of REGIONS) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Battle simulations
+// 4. Passive slots
+// ---------------------------------------------------------------------------
+
+{
+  check(PASSIVES.length >= 8, `passives defined: ${PASSIVES.length}`);
+  check(new Set(PASSIVES.map((pp) => pp.id)).size === PASSIVES.length, 'passive ids unique');
+  check(
+    PASSIVES.every((pp) => Object.keys(pp.stats).length > 0 && Object.values(pp.stats).every((v) => !!v && v.base > 0 && v.perLevel >= 0)),
+    'every passive gives at least one positive stat that scales with level',
+  );
+  check(
+    PASSIVES.every((pp) => Object.keys(pp.stats).every((k) => (PASSIVE_STATS as string[]).includes(k))),
+    'passive stats use only ATK, HP, DEF, crit and cooldown',
+  );
+  check(PASSIVE_STATS.every((stat) => PASSIVES.some((pp) => !!pp.stats[stat])), 'all five passive stats are covered');
+  check(PASSIVE_SLOT_UNLOCK.join(',') === '1,3,6,10', 'passive slots unlock at Lv 1, 3, 6 and 10');
+  check(normalizeCastOrder([3, 2, 1, 0]).join(',') === '3,2,1,0', 'normalizeCastOrder keeps a valid order');
+
+  const withFour = (level: number) => {
+    const p = makePlayer({ level, cls: 'sword', party: [], skills: [] });
+    p.passives = ['keen_edge', 'oakheart', 'stoneskin_oath', 'quick_breath'];
+    return p;
+  };
+  const lv2 = passiveTotals(withFour(2));
+  check(lv2.atk > 0 && lv2.hp === 0 && lv2.def === 0 && lv2.cooldown === 0, 'Lv 2: only passive slot 1 is active');
+  const lv3 = passiveTotals(withFour(3));
+  check(lv3.atk > 0 && lv3.hp > 0 && lv3.def === 0 && lv3.cooldown === 0, 'Lv 3: passive slots 1-2 are active');
+  const lv6 = passiveTotals(withFour(6));
+  check(lv6.atk > 0 && lv6.hp > 0 && lv6.def > 0 && lv6.cooldown === 0, 'Lv 6: passive slots 1-3 are active');
+  const lv10 = passiveTotals(withFour(10));
+  check(lv10.atk > 0 && lv10.hp > 0 && lv10.def > 0 && lv10.cooldown > 0, 'Lv 10: all 4 passive slots are active');
+
+  const bare = makePlayer({ level: 12, cls: 'staff', party: ['aria'], skills: [] });
+  const loadedP = structuredClone(bare);
+  loadedP.passives = ['keen_edge', 'oakheart', 'stoneskin_oath', 'clockwork_mind'];
+  const sb = heroStats(bare);
+  const sl = heroStats(loadedP);
+  check(sl.atk > sb.atk, `ATK passive raises hero ATK (${sb.atk} -> ${sl.atk})`);
+  check(sl.hp > sb.hp, `HP passive raises hero HP (${sb.hp} -> ${sl.hp})`);
+  check(sl.def > sb.def, `DEF passive raises hero DEF (${sb.def} -> ${sl.def})`);
+  check(sl.cooldownPct > 0 && sb.cooldownPct === 0, `cooldown passive gives cooldown reduction (${sl.cooldownPct})`);
+  const keen = structuredClone(bare);
+  keen.passives = ['hawk_eye', null, null, null];
+  check(heroStats(keen).crit > sb.crit, `crit passive raises hero crit (${sb.crit} -> ${heroStats(keen).crit})`);
+  check(sl.power > sb.power, 'passives raise hero power');
+  check(
+    passiveStatValue(PASSIVE_MAP['keen_edge'], 'atk', 10) > passiveStatValue(PASSIVE_MAP['keen_edge'], 'atk', 1),
+    'passive values grow with hero level',
+  );
+
+  const dup = structuredClone(bare);
+  dup.passives = ['keen_edge', 'keen_edge', 'ghost', null];
+  normalizePlayer(dup);
+  check(
+    JSON.stringify(dup.passives) === JSON.stringify(['keen_edge', null, null, null]),
+    'normalizePlayer drops duplicate and unknown passives',
+  );
+  const proto = structuredClone(bare);
+  proto.passives = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
+  normalizePlayer(proto);
+  check(JSON.stringify(proto.passives) === '[null,null,null,null]', 'normalizePlayer rejects prototype-key passive ids');
+  check(getPassive('constructor') === undefined && getPassive('keen_edge')?.id === 'keen_edge', 'getPassive rejects prototype keys');
+  check(
+    JSON.stringify(normalizePassives(['constructor', 'keen_edge'])) === '[null,"keen_edge",null,null]',
+    'normalizePassives keeps only real passive ids in their slots',
+  );
+  const lockedPassive = structuredClone(bare);
+  lockedPassive.level = 2;
+  lockedPassive.passives = ['keen_edge', 'oakheart', null, null];
+  normalizePlayer(lockedPassive);
+  check(JSON.stringify(lockedPassive.passives) === '["keen_edge",null,null,null]', 'normalizePlayer clears passives in locked slots');
+
+  // Old saves have no passives or castOrder fields. They must still load.
+  const legacy = structuredClone(bare) as Partial<PlayerState>;
+  delete legacy.passives;
+  delete legacy.castOrder;
+  const mem: Record<string, string> = {};
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => (k in mem ? mem[k] : null),
+    setItem: (k: string, v: string) => {
+      mem[k] = v;
+    },
+    removeItem: (k: string) => {
+      delete mem[k];
+    },
+  };
+  writeSave(legacy as PlayerState, 1234);
+  const loadedSave = loadSave();
+  delete (globalThis as { localStorage?: unknown }).localStorage;
+  check(!!loadedSave, 'old save without passives/castOrder still loads');
+  check(!!loadedSave && JSON.stringify(loadedSave.player.passives) === '[null,null,null,null]', 'old save loads with 4 empty passive slots');
+  check(!!loadedSave && JSON.stringify(loadedSave.player.castOrder) === '[0,1,2,3]', 'old save loads with cast order 1-2-3-4');
+  check(!!loadedSave && loadedSave.player.level === bare.level && loadedSave.savedAt === 1234, 'old save keeps its other fields');
+
+  // Store actions for passive slots.
+  actions.newGame();
+  const fresh0 = getGameState().player!;
+  check(JSON.stringify(fresh0.passives) === '[null,null,null,null]', 'new player starts with empty passive slots');
+  check(JSON.stringify(fresh0.castOrder) === '[0,1,2,3]', 'new player starts with cast order 1-2-3-4');
+  actions.equipPassive(1, 'keen_edge');
+  check(getGameState().player!.passives[1] === null, 'equipPassive refuses a locked slot (slot 2 opens at Lv 3)');
+  actions.equipPassive(0, 'keen_edge');
+  check(getGameState().player!.passives[0] === 'keen_edge', 'equipPassive equips slot 1');
+  actions.equipPassive(0, 'oakheart');
+  check(getGameState().player!.passives[0] === 'oakheart', 'equipPassive swaps the passive in a slot');
+  actions.equipPassive(0, 'not_a_passive');
+  check(getGameState().player!.passives[0] === 'oakheart', 'equipPassive ignores unknown passives');
+  actions.equipPassive(0, 'toString');
+  check(getGameState().player!.passives[0] === 'oakheart', 'equipPassive rejects prototype-key ids');
+  actions.equipPassive(0, null);
+  check(getGameState().player!.passives[0] === null, 'equipPassive clears a slot with null');
+  actions.equipPassive(0, 'keen_edge');
+  // Claim 12h of idle XP so the store player opens all four passive slots.
+  const realNow = Date.now;
+  Date.now = () => realNow() + 12 * 3600 * 1000;
+  try {
+    actions.claimIdle(true);
+  } finally {
+    Date.now = realNow;
+  }
+  const leveled = getGameState().player!;
+  check(leveled.level >= 10, `idle XP levels the store player to Lv ${leveled.level} (all passive slots open)`);
+  actions.equipPassive(1, 'keen_edge');
+  check(
+    getGameState().player!.passives[0] === null && getGameState().player!.passives[1] === 'keen_edge',
+    'equipPassive moves a passive that already sits in another slot',
+  );
+  check(
+    heroStats(getGameState().player!).atk > heroStats({ ...leveled, passives: [null, null, null, null] }).atk,
+    'moved passive still applies in hero stats',
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Cast order queue
+// ---------------------------------------------------------------------------
+
+{
+  const staffSkills = ['rally_cry', 'ember', 'frost_shard', 'gale_whisper'];
+
+  function castTest(
+    order: number[],
+    cds: number[],
+    ticks: number,
+    passives: (string | null)[] = [null, null, null, null],
+    skills: string[] = staffSkills,
+  ) {
+    const p = makePlayer({ level: 10, cls: 'staff', party: [], skills, slotLevels: [1, 1, 1, 1] });
+    p.castOrder = order;
+    p.passives = passives;
+    const b = createBattle(p, REGION_MAP['verdantglade'], 0, null);
+    const hero = b.units.find((u) => u.hero)!;
+    const enemies = b.units.filter((u) => u.team === 'enemy');
+    // Hold every enemy still at long range, with one sturdy target 4 tiles from the hero.
+    for (const e of enemies) {
+      e.x = 7;
+      e.y = 2;
+      e.hp = 99999;
+      e.maxHp = 99999;
+      e.atk = 0;
+      e.stun = 99;
+      e.attackTimer = 99;
+      e.moveTimer = 99;
+      e.mobCds = e.mobCds.map(() => 99);
+    }
+    enemies[0].x = 5;
+    enemies[0].y = 2;
+    hero.slotCds = [...cds];
+    hero.ult = 0;
+    hero.attackTimer = 99;
+    hero.moveTimer = 99;
+    for (let t = 0; t < ticks; t++) stepBattle(b, 0.01);
+    const names = new Set(skills.map((id) => SKILL_MAP[id].name));
+    const casts = b.fx.filter((f) => f.kind === 'text' && !!f.text && names.has(f.text)).map((f) => f.text!);
+    return { b, hero, casts };
+  }
+
+  const def = castTest([0, 1, 2, 3], [0, 0, 0, 0], 4);
+  check(JSON.stringify(def.b.castOrder) === '[0,1,2,3]', 'battle copies the cast order queue');
+  check(
+    JSON.stringify(def.casts) === JSON.stringify(['Rally Cry', 'Ember', 'Frost Shard', 'Gale Whisper']),
+    `auto-cast follows default order 1-2-3-4 (${def.casts.join(' > ')})`,
+  );
+
+  const reordered = castTest([2, 0, 3, 1], [0, 0, 0, 0], 4);
+  check(JSON.stringify(reordered.b.castOrder) === '[2,0,3,1]', 'battle keeps a custom cast order');
+  check(
+    JSON.stringify(reordered.casts) === JSON.stringify(['Frost Shard', 'Rally Cry', 'Gale Whisper', 'Ember']),
+    `auto-cast follows the custom cast order, not slot order (${reordered.casts.join(' > ')})`,
+  );
+
+  const buffFirst = castTest([0, 1, 2, 3], [0, 0, 0, 0], 1);
+  const buffSecond = castTest([1, 0, 2, 3], [0, 0, 0, 0], 1);
+  check(
+    buffFirst.hero.buffAtk > 0 && buffSecond.hero.buffAtk === 0,
+    'cast order decides whether the buff lands before the attack',
+  );
+
+  const skip = castTest([0, 1, 2, 3], [5, 0, 3, 0], 3);
+  check(
+    JSON.stringify(skip.casts) === JSON.stringify(['Ember', 'Gale Whisper']),
+    `auto-cast skips skills on cooldown (${skip.casts.join(' > ')})`,
+  );
+
+  // Queue preview for the battle skill bar highlight.
+  const previewNext = castTest([2, 0, 3, 1], [0, 0, 0, 0], 1);
+  check(
+    JSON.stringify(previewNext.casts) === JSON.stringify(['Frost Shard']) && nextAutoCastSlot(previewNext.b) === 0,
+    `queue preview points at the next cast in queue order (slot ${nextAutoCastSlot(previewNext.b) + 1})`,
+  );
+  const previewSkip = castTest([0, 1, 2, 3], [5, 0, 3, 0], 1);
+  check(
+    JSON.stringify(previewSkip.casts) === JSON.stringify(['Ember']) && nextAutoCastSlot(previewSkip.b) === 3,
+    `queue preview skips cooling slots (slot ${nextAutoCastSlot(previewSkip.b) + 1})`,
+  );
+  const healFirst = castTest(
+    [0, 1, 2, 3],
+    [0, 0, 0, 0],
+    1,
+    [null, null, null, null],
+    ['mend', 'ember', 'frost_shard', 'gale_whisper'],
+  );
+  check(
+    JSON.stringify(healFirst.casts) === JSON.stringify(['Ember']) && nextAutoCastSlot(healFirst.b) === 2,
+    `queue preview skips a heal when nobody is hurt (slot ${nextAutoCastSlot(healFirst.b) + 1})`,
+  );
+  check(nextAutoCastSlot(def.b) === -1, 'queue preview is empty while every skill is on cooldown');
+  previewNext.hero.stun = 1;
+  check(nextAutoCastSlot(previewNext.b) === -1, 'queue preview is off while the hero is stunned');
+  previewNext.hero.stun = 0;
+  previewNext.b.autoSkills = false;
+  check(nextAutoCastSlot(previewNext.b) === -1, 'queue preview is off in manual skill mode');
+  const plain = castTest([0, 1, 2, 3], [0, 0, 0, 0], 1);
+  check(
+    plain.hero.slotCds[0] === SKILL_MAP['rally_cry'].cooldown,
+    'without cooldown passives a cast uses the full cooldown',
+  );
+  const hastedP = makePlayer({ level: 10, cls: 'staff', party: [], skills: staffSkills, slotLevels: [1, 1, 1, 1] });
+  hastedP.passives = ['quick_breath', null, null, null];
+  const expectedCdr = heroStats(hastedP).cooldownPct;
+  const hasted = castTest([0, 1, 2, 3], [0, 0, 0, 0], 1, ['quick_breath', null, null, null]);
+  const expectedCd = SKILL_MAP['rally_cry'].cooldown * (1 - expectedCdr);
+  check(
+    expectedCdr > 0 && Math.abs(hasted.hero.slotCds[0] - expectedCd) < 1e-6 && hasted.hero.slotCds[0] < plain.hero.slotCds[0],
+    `cooldown passive shortens skill cooldowns (${plain.hero.slotCds[0]}s -> ${hasted.hero.slotCds[0].toFixed(2)}s)`,
+  );
+
+  // Store action for the queue.
+  actions.setCastOrder([2, 0, 3, 1]);
+  check(JSON.stringify(getGameState().player!.castOrder) === '[2,0,3,1]', 'setCastOrder stores a custom order');
+  actions.setCastOrder([1, 1, 9, 2]);
+  check(JSON.stringify(getGameState().player!.castOrder) === '[1,2,0,3]', 'setCastOrder cleans invalid input into a full order');
+  actions.setCastOrder([0, 1, 2, 3]);
+  check(JSON.stringify(getGameState().player!.castOrder) === '[0,1,2,3]', 'setCastOrder restores order 1-2-3-4');
+}
+
+// ---------------------------------------------------------------------------
+// 6. Battle simulations
 // ---------------------------------------------------------------------------
 
 function makePlayer(opts: {

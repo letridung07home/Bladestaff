@@ -1,4 +1,4 @@
-import type { Element, Rarity, SkillDef, SkillType, Targeting } from './types';
+import type { Element, PassiveDef, PassiveStat, Rarity, SkillDef, SkillType, Targeting } from './types';
 
 export const ELEMENT_INFO: Record<Element, { name: string; icon: 'flame' | 'drop' | 'wind' | 'mountain' | 'light' | 'dark'; color: string }> = {
   fire: { name: 'Fire', icon: 'flame', color: '#ff8057' },
@@ -208,6 +208,117 @@ export const SKILLS: SkillDef[] = [
 ];
 
 export const SKILL_MAP: Record<string, SkillDef> = Object.fromEntries(SKILLS.map((s) => [s.id, s]));
+
+// ---------------------------------------------------------------------------
+// Passive skills
+// ---------------------------------------------------------------------------
+
+/** Passive stat bonuses. Values are fractions (0.06 = +6% ATK/HP/DEF, +6 CRIT points, or -6% cooldown). */
+export const PASSIVES: PassiveDef[] = [
+  {
+    id: 'keen_edge', name: 'Keen Edge', rarity: 'common', element: 'fire', icon: 'sword',
+    desc: 'A honed killing instinct. Raises ATK.',
+    stats: { atk: { base: 0.06, perLevel: 0.0035 } },
+  },
+  {
+    id: 'oakheart', name: 'Oakheart', rarity: 'common', element: 'earth', icon: 'tree',
+    desc: 'Deep roots steady your breath. Raises max HP.',
+    stats: { hp: { base: 0.08, perLevel: 0.0045 } },
+  },
+  {
+    id: 'stoneskin_oath', name: 'Stoneskin Oath', rarity: 'common', element: 'earth', icon: 'mountain',
+    desc: 'An oath carved in bedrock. Raises DEF.',
+    stats: { def: { base: 0.1, perLevel: 0.005 } },
+  },
+  {
+    id: 'hawk_eye', name: 'Hawk Eye', rarity: 'rare', element: 'wind', icon: 'compass',
+    desc: 'You read every opening. Raises crit chance.',
+    stats: { crit: { base: 0.035, perLevel: 0.001 } },
+  },
+  {
+    id: 'quick_breath', name: 'Quick Breath', rarity: 'rare', element: 'wind', icon: 'clock',
+    desc: 'A calm rhythm between casts. Shortens skill cooldowns.',
+    stats: { cooldown: { base: 0.04, perLevel: 0.0015 } },
+  },
+  {
+    id: 'duelists_pride', name: "Duelist's Pride", rarity: 'rare', element: 'fire', icon: 'bolt',
+    desc: 'You fight best one step ahead. Raises ATK and crit chance.',
+    stats: { atk: { base: 0.05, perLevel: 0.0025 }, crit: { base: 0.02, perLevel: 0.0006 } },
+  },
+  {
+    id: 'titan_blood', name: 'Titan Blood', rarity: 'rare', element: 'earth', icon: 'armor',
+    desc: 'Old giant blood runs in your veins. Raises max HP and DEF.',
+    stats: { hp: { base: 0.06, perLevel: 0.003 }, def: { base: 0.07, perLevel: 0.0035 } },
+  },
+  {
+    id: 'clockwork_mind', name: 'Clockwork Mind', rarity: 'epic', element: 'light', icon: 'auto',
+    desc: 'Every spell ticks like a gear. Shortens cooldowns and raises ATK.',
+    stats: { cooldown: { base: 0.03, perLevel: 0.001 }, atk: { base: 0.04, perLevel: 0.002 } },
+  },
+  {
+    id: 'hunters_focus', name: "Hunter's Focus", rarity: 'epic', element: 'wind', icon: 'sparkle',
+    desc: 'One clean shot is all you need. Raises crit chance and shortens cooldowns.',
+    stats: { crit: { base: 0.03, perLevel: 0.0008 }, cooldown: { base: 0.025, perLevel: 0.0008 } },
+  },
+  {
+    id: 'dawn_blessing', name: 'Dawn Blessing', rarity: 'legendary', element: 'light', icon: 'star',
+    desc: 'First light guards and guides you. Raises ATK, max HP and DEF.',
+    stats: {
+      atk: { base: 0.05, perLevel: 0.003 },
+      hp: { base: 0.06, perLevel: 0.0035 },
+      def: { base: 0.06, perLevel: 0.0035 },
+    },
+  },
+];
+
+export const PASSIVE_MAP: Record<string, PassiveDef> = Object.fromEntries(PASSIVES.map((p) => [p.id, p]));
+
+/** Safe passive lookup. Rejects unknown ids and prototype keys such as "constructor". */
+export function getPassive(id: unknown): PassiveDef | undefined {
+  if (typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(PASSIVE_MAP, id)) return undefined;
+  return PASSIVE_MAP[id];
+}
+
+export const PASSIVE_STATS: PassiveStat[] = ['atk', 'hp', 'def', 'crit', 'cooldown'];
+
+export const PASSIVE_STAT_INFO: Record<PassiveStat, { name: string; icon: 'sword' | 'heal' | 'shield' | 'bolt' | 'clock' }> = {
+  atk: { name: 'ATK', icon: 'sword' },
+  hp: { name: 'HP', icon: 'heal' },
+  def: { name: 'DEF', icon: 'shield' },
+  crit: { name: 'CRIT', icon: 'bolt' },
+  cooldown: { name: 'Cooldown', icon: 'clock' },
+};
+
+/** Bonus for one stat at a hero level. Returns a fraction (see PassiveDef.stats). */
+export function passiveStatValue(def: PassiveDef, stat: PassiveStat, heroLevel: number): number {
+  const s = def.stats[stat];
+  if (!s) return 0;
+  const lv = Math.max(1, Math.floor(heroLevel));
+  return s.base + s.perLevel * (lv - 1);
+}
+
+/** All stat bonuses of one passive at a hero level, as fractions. */
+export function passiveStatsAt(def: PassiveDef, heroLevel: number): Partial<Record<PassiveStat, number>> {
+  const out: Partial<Record<PassiveStat, number>> = {};
+  for (const stat of PASSIVE_STATS) {
+    if (def.stats[stat]) out[stat] = passiveStatValue(def, stat, heroLevel);
+  }
+  return out;
+}
+
+export function formatPassiveStat(stat: PassiveStat, value: number): string {
+  const pct = (value * 100).toFixed(1);
+  if (stat === 'crit') return `+${pct}% CRIT`;
+  if (stat === 'cooldown') return `-${pct}% Cooldown`;
+  return `+${pct}% ${PASSIVE_STAT_INFO[stat].name}`;
+}
+
+/** Short text of a passive's bonuses at a hero level, e.g. "+6.4% ATK · +2.1% CRIT". */
+export function passiveSummary(def: PassiveDef, heroLevel: number): string {
+  return PASSIVE_STATS.filter((s) => !!def.stats[s])
+    .map((s) => formatPassiveStat(s, passiveStatValue(def, s, heroLevel)))
+    .join(' · ');
+}
 
 export const GACHA_POOL: SkillDef[] = SKILLS.filter((s) => s.pool);
 

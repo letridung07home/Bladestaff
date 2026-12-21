@@ -2605,6 +2605,46 @@ p {
   color: var(--hud-gold);
 }
 
+/* Cast order badge and the next skill in the auto-cast queue */
+
+.skill-order {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  z-index: 2;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  display: grid;
+  place-items: center;
+  border-radius: 99px;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1;
+  color: #5a3a08;
+  background: linear-gradient(180deg, #fff3c4, #ffd36b);
+  border: 1.5px solid #e0ab4a;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.skill-btn.queue-head {
+  border-color: rgba(130, 218, 255, 0.92);
+  box-shadow: 0 0 13px rgba(98, 184, 255, 0.55), 0 4px 10px rgba(8, 10, 30, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.skill-btn.queue-head .skill-order {
+  color: #0b3350;
+  background: linear-gradient(180deg, #e6f8ff, #7bd3ff);
+  border-color: #2a7fae;
+  animation: castHeadPulse 1.3s ease-in-out infinite;
+}
+
+@keyframes castHeadPulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(123, 211, 255, 0.3), 0 0 6px rgba(123, 211, 255, 0.6); }
+  50% { box-shadow: 0 0 0 3px rgba(123, 211, 255, 0.55), 0 0 11px rgba(123, 211, 255, 0.95); }
+}
+
 .skill-cd {
   position: absolute;
   left: 50%;
@@ -3573,6 +3613,217 @@ p {
   font-weight: 700;
   line-height: 1.35;
   color: var(--ink-muted);
+}
+
+/* Hero tabs: four tabs fit on one row */
+
+.hero-screen .seg {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.hero-screen .seg-btn {
+  padding: 0 4px;
+  gap: 4px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/* Cast order queue (hero skills tab) */
+
+.cast-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cast-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 14px;
+  background: #fffaf0;
+  border: 1.5px solid color-mix(in srgb, var(--rc, #c9b28b) 45%, #ecd9ba);
+  border-left-width: 4px;
+  border-left-color: var(--rc, #c9b28b);
+  box-shadow: 0 2px 6px rgba(120, 86, 36, 0.08);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
+}
+
+.cast-row.filled {
+  background: linear-gradient(180deg, #fffdf8, #fff6e7);
+}
+
+.cast-row.locked {
+  border-style: dashed;
+  border-color: #d9c7a5;
+  border-left-color: #d9c7a5;
+  background: #fdf6ea;
+}
+
+.cast-row.dragging {
+  position: relative;
+  z-index: 2;
+  cursor: grabbing;
+  transform: scale(1.02);
+  border-color: #e0a83f;
+  border-left-color: #e0a83f;
+  box-shadow: 0 8px 18px rgba(120, 86, 36, 0.24);
+}
+
+.cast-row:focus-visible {
+  outline: 2px solid #e0a83f;
+  outline-offset: 2px;
+}
+
+.cast-no {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 900;
+  color: #5a3a08;
+  background: linear-gradient(180deg, #fff3c4, #ffd36b);
+  border: 1.5px solid #e0ab4a;
+  box-shadow: 0 1px 3px rgba(120, 86, 36, 0.2);
+}
+
+.cast-row.dragging .cast-no {
+  background: linear-gradient(180deg, #ffe27a, #f7b53a);
+}
+
+.cast-ico {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: color-mix(in srgb, var(--ec, #7d6f94) 72%, #3b3352);
+  background: radial-gradient(circle at 35% 28%, #fff, color-mix(in srgb, var(--ec, #8f97bd) 26%, #fff));
+  border: 2px solid color-mix(in srgb, var(--rc, #e3c48c) 60%, #edc26e);
+}
+
+.cast-row.locked .cast-ico {
+  color: #a99bbd;
+  background: #f3e9d8;
+  border: 1.5px dashed #d9c7a5;
+}
+
+.cast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cast-body b {
+  font-size: 12px;
+  font-weight: 900;
+  color: #3b3352;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cast-row.locked .cast-body b {
+  color: var(--ink-muted);
+}
+
+.cast-body span {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cast-grip {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, 4px);
+  gap: 3px;
+  padding: 4px 2px;
+}
+
+.cast-grip i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #c7b08a;
+}
+
+.cast-row.dragging .cast-grip i {
+  background: #d99a2b;
+}
+
+/* Passive slots (hero passive tab) */
+
+.slot-bonus {
+  max-width: 100%;
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1.25;
+  text-align: center;
+  color: #2c7a55;
+}
+
+.passive-total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-top: 2px;
+  padding: 8px 9px;
+  border-radius: 13px;
+  background: #f3fbf6;
+  border: 1.5px solid #bfe3cd;
+  font-size: 10.5px;
+  font-weight: 900;
+  color: #22684a;
+}
+
+.passive-total span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.passive-total .icon {
+  color: #2c8a5e;
+}
+
+.passive-total .muted {
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.passive-collection .coll-row {
+  align-items: center;
+}
+
+.passive-collection .coll-row .btn {
+  flex: none;
+}
+
+@media (max-width: 380px) {
+  .hero-screen .seg-btn {
+    font-size: 11px;
+    gap: 3px;
+  }
+
+  .hero-screen .seg-btn .icon {
+    display: none;
+  }
 }
 
 /* Gear */
@@ -5252,6 +5503,15 @@ p {
   }
 
   .skill-name {
+    font-size: 8px;
+  }
+
+  .skill-order {
+    top: 2px;
+    left: 2px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 2px;
     font-size: 8px;
   }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon } from '../components/Icon';
-import { SLOT_UNLOCK, gearStatText, heroStats, itemPower, stageBaseReward } from '../game/engine';
+import { nextAutoCastSlot } from '../game/battle';
+import { SLOT_UNLOCK, gearStatText, heroStats, itemPower, normalizeCastOrder, stageBaseReward } from '../game/engine';
 import { ELEMENT_INFO, RARITY_COLOR, RARITY_NAME, SKILL_MAP } from '../game/skills';
 import { actions, getGameState, useGame } from '../game/store';
 import { REGION_MAP, REGIONS } from '../game/world';
@@ -258,6 +259,10 @@ function BattleArena() {
   const canAct = b.status === 'fighting' && hero.alive;
   const stage = region.stages[b.stageIndex];
   const ultDeg = Math.max(0, Math.min(100, hero.ult)) * 3.6;
+  // Cast order queue as this battle uses it, plus the skill auto-cast will try
+  // next (the queue-head highlight).
+  const castQueue = normalizeCastOrder(b.castOrder);
+  const nextCastSlot = nextAutoCastSlot(b);
 
   return (
     <div className="battle-arena">
@@ -411,9 +416,12 @@ function BattleArena() {
               const onCd = !!def && cd > 0;
               const frac = def && onCd ? Math.min(1, cd / def.cooldown) : 0;
               const ready = !!def && !onCd && canAct;
+              const castNo = castQueue.indexOf(i) + 1;
+              const upNext = !!def && i === nextCastSlot;
               const cls = [
                 'skill-btn',
                 ready ? 'ready' : '',
+                upNext ? 'queue-head' : '',
                 shake === i ? 'shake' : '',
                 !def ? 'empty' : '',
                 onCd ? 'cooling' : '',
@@ -427,12 +435,25 @@ function BattleArena() {
                   onClick={() => {
                     if (def) cast(i);
                   }}
-                  title={def ? `${def.name} — ${def.desc}` : m.name}
+                  title={
+                    def
+                      ? `${def.name} — ${def.desc} · Cast #${castNo}${upNext ? ' · next in queue' : ''}`
+                      : m.name
+                  }
                   style={{
                     ['--ec' as string]: m.element ? ELEMENT_INFO[m.element].color : '#8f97bd',
                     ['--rc' as string]: def ? RARITY_COLOR[def.rarity] : '#3a4270',
                   }}
                 >
+                  {def && (
+                    <span
+                      className="skill-order"
+                      role="img"
+                      aria-label={`Cast order ${castNo}${upNext ? ', next in queue' : ''}`}
+                    >
+                      {castNo}
+                    </span>
+                  )}
                   <span className="skill-ico">
                     <Icon name={m.icon} size={20} />
                   </span>
