@@ -17,16 +17,20 @@ import {
   clearSave,
   createNewPlayer,
   createRegionProgress,
+  currentJob,
   enhanceCost,
   grantSlotXp,
   grantXp,
   idlePending,
+  jobStatus,
+  jobsUnlockedByLevel,
   loadSave,
   normalizeCastOrder,
   normalizePassives,
   pullGacha,
   revealAround,
   rollDropRarity,
+  unlockJobFor,
   rollMerchant,
   createGear,
   salvageValue,
@@ -34,7 +38,7 @@ import {
   unlockedSlotCount,
   writeSave,
 } from './engine';
-import { SKILL_MAP, getPassive } from './skills';
+import { CLASS_TITLE, SKILL_MAP, getJob, getPassive } from './skills';
 import { REGION_MAP, REGION_ORDER } from './world';
 import { fmt } from '../ui';
 import type {
@@ -202,8 +206,8 @@ function withToasts(base: Toast[], extra: Toast[]): Toast[] {
   return [...base, ...extra].slice(-MAX_TOASTS);
 }
 
-/** Toasts for reaching a new level, including any slot or off-hand unlock. */
-function levelUpToasts(fromLevel: number, toLevel: number): Toast[] {
+/** Toasts for reaching a new level, including any slot, off-hand or advanced job unlock. */
+function levelUpToasts(fromLevel: number, toLevel: number, cls: HeroClass): Toast[] {
   if (toLevel <= fromLevel) return [];
   const ts = [mkToast(`Level up! You reached Lv ${toLevel}`, 'arrowUp', 'gold', 3600)];
   if (unlockedSlotCount(toLevel) > unlockedSlotCount(fromLevel)) {
@@ -214,6 +218,9 @@ function levelUpToasts(fromLevel: number, toLevel: number): Toast[] {
   }
   if (fromLevel < OFFHAND_UNLOCK && toLevel >= OFFHAND_UNLOCK) {
     ts.push(mkToast('Off-hand gear slot unlocked!', 'offhand', 'violet', 4200));
+  }
+  for (const job of jobsUnlockedByLevel(cls, fromLevel, toLevel)) {
+    ts.push(mkToast(`Tier ${job.tier} job ready in Summon: ${job.name}`, 'crown', 'violet', 4600));
   }
   return ts;
 }
@@ -245,7 +252,7 @@ function applyBattleOutcome(draftB: BattleState) {
           slotUps += grantSlotXp(draftP, i, 12);
         }
       }
-      ts.push(...levelUpToasts(prevLevel, draftP.level));
+      ts.push(...levelUpToasts(prevLevel, draftP.level, draftP.cls));
       if (slotUps > 0) ts.push(mkToast('A skill slot leveled up!', 'sparkle', 'violet'));
 
       const region = REGION_MAP[draftB.regionId];
@@ -625,12 +632,52 @@ export const actions = {
     if (!p || p.cls === cls) return;
     const draft = structuredClone(p);
     draft.cls = cls;
+    const job = currentJob(draft);
+    const tierText = job ? `Tier ${job.tier} ${job.name}` : 'Tier 1';
     commit(draft, {
       toasts: withToasts(state.toasts, [
         mkToast(
-          cls === 'sword' ? 'Class switched: Warrior (melee)' : 'Class switched: Mage (ranged)',
+          cls === 'sword' ? `Class switched: Warrior (${tierText})` : `Class switched: Mage (${tierText})`,
           cls === 'sword' ? 'sword' : 'staff',
           'gold',
+        ),
+      ]),
+    });
+  },
+
+  /** Unlocks an advanced job from the Summon screen when the active base class meets its level gate. */
+  unlockJob(jobId: string) {
+    const p = state.player;
+    if (!p) return;
+    const job = getJob(jobId);
+    if (!job) return;
+    const status = jobStatus(p, job.id);
+    if (status === 'unlocked') return;
+    if (status === 'level') {
+      addToast(`Reach Lv ${job.unlockLevel} as a ${CLASS_TITLE[job.baseClass]} to unlock ${job.name}.`, 'lock', 'red');
+      return;
+    }
+    if (status === 'class') {
+      addToast(`Switch to ${CLASS_TITLE[job.baseClass]} to unlock ${job.name}.`, 'lock', 'red');
+      return;
+    }
+    if (status === 'tier') {
+      const prev = job.requires ? getJob(job.requires) : undefined;
+      addToast(`Unlock ${prev?.name ?? 'the Tier 2 job'} first to advance to ${job.name}.`, 'lock', 'red');
+      return;
+    }
+    const draft = structuredClone(p);
+    const unlocked = unlockJobFor(draft, job.id);
+    if (!unlocked) return;
+    const passive = getPassive(unlocked.passiveId);
+    const equipped = !!passive && draft.passives.includes(passive.id);
+    commit(draft, {
+      toasts: withToasts(state.toasts, [
+        mkToast(
+          `Tier ${unlocked.tier} job unlocked: ${unlocked.name}! ${passive ? `${passive.name} passive` : 'Passive'} ${equipped ? 'equipped' : 'unlocked'} and ${unlocked.skillIds.length} skills gained.`,
+          unlocked.icon,
+          'gold',
+          4600,
         ),
       ]),
     });
@@ -659,8 +706,12 @@ export const actions = {
     }
     const def = passiveId ? getPassive(passiveId) : null;
     if (passiveId && !def) return;
+    if (def?.job && jobStatus(p, def.job) !== 'unlocked') {
+      addToast(`${def.name} unlocks with the ${getJob(def.job)?.name ?? 'advanced'} job in Summon.`, 'lock', 'red');
+      return;
+    }
     const draft = structuredClone(p);
-    const passives = normalizePassives(draft.passives, draft.level);
+    const passives = normalizePassives(draft.passives, draft.level, draft.unlockedJobs);
     if (def) {
       const prev = passives.indexOf(def.id);
       if (prev === slotIdx) return;
@@ -787,7 +838,18 @@ export const actions = {
     }
     const res = pullGacha(p, count);
     if (!res) return;
-    commit(res.player, { gachaReveal: { results: res.results, count } });
+    const ts = res.unlockedJobs.map((job) =>
+      mkToast(
+        `Tier ${job.tier} job unlocked: ${job.name}! Its passive and ${job.skillIds.length} skills are yours.`,
+        job.icon,
+        'gold',
+        4600,
+      ),
+    );
+    commit(res.player, {
+      gachaReveal: { results: res.results, count },
+      toasts: ts.length > 0 ? withToasts(state.toasts, ts) : state.toasts,
+    });
   },
 
   closeGachaReveal() {
@@ -818,7 +880,7 @@ export const actions = {
         3800,
       ),
     );
-    ts.push(...levelUpToasts(prevLevel, draft.level));
+    ts.push(...levelUpToasts(prevLevel, draft.level, draft.cls));
     commit(draft, { welcome: null, toasts: withToasts(state.toasts, ts) });
   },
 

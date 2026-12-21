@@ -4,6 +4,7 @@ export type Element = 'fire' | 'water' | 'wind' | 'earth' | 'light' | 'dark';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 export type HeroClass = 'sword' | 'staff';
 export type SkillClass = 'sword' | 'staff';
+export type JobTier = 1 | 2 | 3;
 export type SkillType = 'attack' | 'heal' | 'shield' | 'buff';
 export type Targeting = 'single' | 'aoe' | 'all' | 'chain';
 export type GearSlot = 'weapon' | 'helm' | 'armor' | 'boots' | 'offhand';
@@ -19,6 +20,8 @@ export interface PassiveDef {
   element: Element;
   icon: IconName;
   desc: string;
+  /** Set when this passive is granted by an advanced job. It can be equipped only after that job is unlocked. */
+  job?: string;
   /** Stat bonuses are fractions at hero Lv 1: 0.06 = +6% ATK/HP/DEF, +6 CRIT points, or -6% cooldown. */
   stats: Partial<Record<PassiveStat, { base: number; perLevel: number }>>;
 }
@@ -37,10 +40,33 @@ export interface SkillDef {
   icon: IconName;
   desc: string;
   pool: boolean;
+  /** Set when this skill belongs to an advanced job. */
+  job?: string;
   stun?: number;
   buffAtk?: number;
   buffDur?: number;
   hits?: number;
+}
+
+export interface JobDef {
+  id: string;
+  name: string;
+  /** Short role label shown beside the job name. */
+  title: string;
+  baseClass: HeroClass;
+  /** Advanced job tier above the Tier 1 base class. */
+  tier: 2 | 3;
+  /** Hero level the active base class needs before Summon can unlock this job. */
+  unlockLevel: number;
+  /** Tier 2 job id that must be unlocked before this job. */
+  requires?: string;
+  element: Element;
+  icon: IconName;
+  desc: string;
+  /** Id of the passive this job grants. */
+  passiveId: string;
+  /** Ids of the six or more skills this job grants. */
+  skillIds: string[];
 }
 
 export interface CompanionDef {
@@ -165,6 +191,8 @@ export interface MerchantState {
 export interface PlayerState {
   name: string;
   cls: HeroClass;
+  /** Advanced job ids unlocked through Summon, for both base classes. */
+  unlockedJobs: string[];
   level: number;
   xp: number;
   gold: number;

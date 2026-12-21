@@ -5,21 +5,48 @@ import {
   bfsPath,
   createGear,
   createNewPlayer,
+  currentJob,
+  eligibleJobs,
+  equippedPassives,
   gearMainValue,
   heroStats,
   idlePending,
   isWalkable,
+  jobForClass,
+  jobStatus,
+  jobTier,
+  jobsUnlockedByLevel,
   loadSave,
   normalizeCastOrder,
   normalizePassives,
   normalizePlayer,
+  normalizeUnlockedJobs,
+  passiveAvailable,
   passiveTotals,
   pullGacha,
   slotPowerMul,
+  unlockEligibleJobs,
+  unlockJobFor,
   writeSave,
 } from '../src/game/engine';
 import { createBattle, nextAutoCastSlot, stepBattle } from '../src/game/battle';
-import { PASSIVES, PASSIVE_MAP, PASSIVE_STATS, SKILLS, SKILL_MAP, getPassive, passiveStatValue } from '../src/game/skills';
+import {
+  ELEMENTS,
+  GACHA_POOL,
+  GACHA_RATES,
+  JOBS,
+  JOB_MAP,
+  PASSIVES,
+  PASSIVE_MAP,
+  PASSIVE_STATS,
+  PITY,
+  SKILLS,
+  SKILL_MAP,
+  getJob,
+  getPassive,
+  jobSkills,
+  passiveStatValue,
+} from '../src/game/skills';
 import { actions, getGameState } from '../src/game/store';
 import { MAP_H, MAP_W, REGION_MAP, REGIONS } from '../src/game/world';
 import type { GearSlot, HeroClass, PlayerState, Rarity } from '../src/game/types';
@@ -38,10 +65,61 @@ function check(cond: boolean, msg: string) {
 // 1. Static data
 // ---------------------------------------------------------------------------
 
-check(SKILLS.length >= 34, `skills defined: ${SKILLS.length}`);
+check(SKILLS.length >= 80, `skills defined: ${SKILLS.length}`);
+check(GACHA_POOL.length >= 80, `gacha skill pool: ${GACHA_POOL.length} skills`);
 check(new Set(SKILLS.map((s) => s.id)).size === SKILLS.length, 'skill ids unique');
+check(new Set(SKILLS.map((s) => s.name)).size === SKILLS.length && SKILLS.every((s) => s.name.trim().length > 0), 'skill names unique and non-empty');
 check(SKILLS.every((s) => s.power > 0 && s.cooldown > 0), 'skill power/cooldown positive');
+check(SKILLS.every((s) => (s.class === 'sword' || s.class === 'staff') && s.desc.trim().length > 0), 'every skill has a class and description');
+check(SKILLS.every((s) => (['common', 'rare', 'epic', 'legendary'] as string[]).includes(s.rarity)), 'skill rarities valid');
+check(
+  SKILLS.every((s) => (['single', 'aoe', 'all', 'chain'] as string[]).includes(s.targeting) && (['attack', 'heal', 'shield', 'buff'] as string[]).includes(s.type)),
+  'skill type and targeting valid',
+);
 check(SKILL_MAP['slash'] && SKILL_MAP['ragnarok'], 'starter and legendary skills exist');
+for (const cls of ['sword', 'staff'] as const) {
+  for (const el of ELEMENTS) {
+    check(
+      SKILLS.some((s) => s.class === cls && s.element === el) && GACHA_POOL.some((s) => s.class === cls && s.element === el),
+      `${cls} has ${el} skills in the pool`,
+    );
+  }
+}
+
+// Pity rates and thresholds must stay as they were.
+check(
+  GACHA_RATES.legendary === 0.01 && GACHA_RATES.epic === 0.08 && GACHA_RATES.rare === 0.22 && GACHA_RATES.common === 0.69,
+  'gacha base rates unchanged (Legendary 1%, Epic 8%, Rare 22%, Common 69%)',
+);
+check(PITY.rare === 10 && PITY.epic === 30 && PITY.legendary === 70, 'pity thresholds unchanged (10 / 30 / 70)');
+
+// Advanced jobs: 2 tiers per base class, 4 jobs, each with a passive and 6+ skills.
+check(JOBS.length === 4, `advanced jobs defined: ${JOBS.length}`);
+check(new Set(JOBS.map((j) => j.id)).size === JOBS.length && new Set(JOBS.map((j) => j.name)).size === JOBS.length, 'job ids and names unique');
+for (const cls of ['sword', 'staff'] as const) {
+  const classJobs = JOBS.filter((j) => j.baseClass === cls).sort((a, b) => a.tier - b.tier);
+  check(classJobs.length === 2 && classJobs[0].tier === 2 && classJobs[1].tier === 3, `${cls}: 2 advanced job tiers (Tier 2 and Tier 3)`);
+  check(classJobs[0].unlockLevel < classJobs[1].unlockLevel, `${cls}: Tier 3 gate is higher than Tier 2`);
+  check(!classJobs[0].requires && classJobs[1].requires === classJobs[0].id, `${cls}: Tier 3 follows its Tier 2 job`);
+}
+const jobSkillIds = JOBS.flatMap((j) => j.skillIds);
+check(new Set(jobSkillIds).size === jobSkillIds.length, 'job skills belong to one job each');
+check(JOBS.every((j) => j.skillIds.length >= 6), 'every job grants at least 6 skills');
+check(
+  JOBS.every((j) => {
+    const passive = getPassive(j.passiveId);
+    const skills = jobSkills(j);
+    return (
+      !!passive &&
+      passive.job === j.id &&
+      Object.keys(passive.stats).length > 0 &&
+      skills.length === j.skillIds.length &&
+      skills.every((sk) => sk.job === j.id && sk.class === j.baseClass && sk.pool)
+    );
+  }),
+  'every job has its own passive and 6 matching pool skills',
+);
+check(JOBS.every((j) => JOB_MAP[j.id] === j && getJob(j.id) === j && getJob('constructor') === undefined), 'job lookup is safe');
 
 for (const region of REGIONS) {
   check(region.map.length === MAP_H && region.map.every((r) => r.length === MAP_W), `${region.id}: map is ${MAP_W}x${MAP_H}`);
@@ -88,7 +166,7 @@ for (const region of REGIONS) {
   let dupes = 0;
   let refunded = 0;
   let pulls = 0;
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 1000; i++) {
     const before = p.dawnium;
     const res = pullGacha(p, 10);
     if (!res) {
@@ -111,7 +189,8 @@ for (const region of REGIONS) {
     p = res.player;
     pulls += 10;
   }
-  check(pulls === 4000, `gacha pulled ${pulls} times`);
+  check(pulls === 10000, `gacha pulled ${pulls} times`);
+  check(p.unlockedJobs.length === 0, 'Lv 1 hero unlocks no job from pulls');
   let rareGap = 0;
   let epicGap = 0;
   let legGap = 0;
@@ -145,7 +224,7 @@ for (const region of REGIONS) {
   check(dupes > 0 && refunded > 0, `dupes refund Dawnium (${dupes} dupes, ${refunded} refunded)`);
   const ownedInPool = SKILLS.filter((s) => s.pool && s.id in p.ownedSkills).length;
   const pool = SKILLS.filter((s) => s.pool).length;
-  check(ownedInPool === pool, `4000 pulls complete the pool (${ownedInPool}/${pool})`);
+  check(ownedInPool === pool, `10000 pulls complete the pool (${ownedInPool}/${pool})`);
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +256,7 @@ for (const region of REGIONS) {
 // ---------------------------------------------------------------------------
 
 {
-  check(PASSIVES.length >= 8, `passives defined: ${PASSIVES.length}`);
+  check(PASSIVES.length >= 14, `passives defined: ${PASSIVES.length}`);
   check(new Set(PASSIVES.map((pp) => pp.id)).size === PASSIVES.length, 'passive ids unique');
   check(
     PASSIVES.every((pp) => Object.keys(pp.stats).length > 0 && Object.values(pp.stats).every((v) => !!v && v.base > 0 && v.perLevel >= 0)),
@@ -265,6 +344,7 @@ for (const region of REGIONS) {
   check(!!loadedSave, 'old save without passives/castOrder still loads');
   check(!!loadedSave && JSON.stringify(loadedSave.player.passives) === '[null,null,null,null]', 'old save loads with 4 empty passive slots');
   check(!!loadedSave && JSON.stringify(loadedSave.player.castOrder) === '[0,1,2,3]', 'old save loads with cast order 1-2-3-4');
+  check(!!loadedSave && JSON.stringify(loadedSave.player.unlockedJobs) === '[]', 'old save loads with no unlocked jobs');
   check(!!loadedSave && loadedSave.player.level === bare.level && loadedSave.savedAt === 1234, 'old save keeps its other fields');
 
   // Store actions for passive slots.
@@ -272,6 +352,7 @@ for (const region of REGIONS) {
   const fresh0 = getGameState().player!;
   check(JSON.stringify(fresh0.passives) === '[null,null,null,null]', 'new player starts with empty passive slots');
   check(JSON.stringify(fresh0.castOrder) === '[0,1,2,3]', 'new player starts with cast order 1-2-3-4');
+  check(JSON.stringify(fresh0.unlockedJobs) === '[]', 'new player starts with no advanced jobs');
   actions.equipPassive(1, 'keen_edge');
   check(getGameState().player!.passives[1] === null, 'equipPassive refuses a locked slot (slot 2 opens at Lv 3)');
   actions.equipPassive(0, 'keen_edge');
@@ -430,7 +511,155 @@ for (const region of REGIONS) {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Battle simulations
+// 6. Advanced jobs
+// ---------------------------------------------------------------------------
+
+{
+  const freshJob = makePlayer({ level: 1, cls: 'sword', party: [], skills: [] });
+  check(currentJob(freshJob) === null && jobTier(freshJob) === 1, 'new hero starts at job Tier 1');
+  check(jobStatus(freshJob, 'vanguard') === 'level' && jobStatus(freshJob, 'invoker') === 'level', 'jobs are level-gated before their tier opens');
+  check(unlockJobFor(freshJob, 'vanguard') === null && freshJob.unlockedJobs.length === 0, 'unlockJobFor refuses a locked job');
+
+  const sword6 = makePlayer({ level: 6, cls: 'sword', party: [], skills: [] });
+  check(jobStatus(sword6, 'vanguard') === 'available' && jobStatus(sword6, 'bladeborn') === 'level', 'Lv 6 Warrior can unlock Tier 2 Vanguard; Tier 3 waits for Lv 11');
+  check(jobStatus(sword6, 'invoker') === 'class' && jobStatus(sword6, 'stormcaller') === 'level', 'Mage jobs stay locked while playing Warrior');
+  check(eligibleJobs(sword6).map((j) => j.id).join(',') === 'vanguard', 'eligibleJobs lists only the ready job');
+  check(passiveAvailable(sword6, 'vanguard_oath') === false, 'job passive is locked before the job unlocks');
+  check(
+    JSON.stringify(normalizePassives(['vanguard_oath', 'keen_edge', null, null], 6, [])) === '[null,"keen_edge",null,null]',
+    'normalizePassives rejects an unearned job passive',
+  );
+  const vanguard = unlockJobFor(sword6, 'vanguard');
+  check(vanguard?.id === 'vanguard' && sword6.unlockedJobs.includes('vanguard'), 'unlockJobFor unlocks Vanguard at Lv 6 Warrior');
+  check(currentJob(sword6)?.id === 'vanguard' && jobTier(sword6) === 2 && jobForClass(sword6, 'sword')?.id === 'vanguard', 'currentJob and jobTier report Tier 2 Vanguard');
+  check(sword6.passives[0] === 'vanguard_oath' && equippedPassives(sword6)[0] === 'vanguard_oath', 'unlocking a job auto-equips its passive into an open slot');
+  check(jobForClass(sword6, 'staff') === null, 'Warrior job does not set a Mage job');
+  check(unlockJobFor(sword6, 'vanguard') === null, 'unlocking the same job twice is refused');
+  check(
+    (vanguard?.skillIds ?? []).length >= 6 && (vanguard?.skillIds ?? []).every((id) => sword6.ownedSkills[id] === 1),
+    'unlocking a job grants its 6 skills',
+  );
+  check(passiveAvailable(sword6, 'vanguard_oath') === true && passiveAvailable(sword6, 'invoker_surge') === false, 'unlocking Vanguard makes only its own passive available');
+  check(
+    JSON.stringify(normalizePassives(['vanguard_oath', 'keen_edge', null, null], 6, sword6.unlockedJobs)) === '["vanguard_oath","keen_edge",null,null]',
+    'normalizePassives accepts an unlocked job passive',
+  );
+  const withJobPassive = structuredClone(sword6);
+  withJobPassive.passives = ['vanguard_oath', null, null, null];
+  const withoutJobPassive = structuredClone(sword6);
+  withoutJobPassive.passives = [null, null, null, null];
+  check(
+    heroStats(withJobPassive).def > heroStats(withoutJobPassive).def && heroStats(withJobPassive).atk > heroStats(withoutJobPassive).atk,
+    'equipped job passive raises hero stats',
+  );
+  const storedButLocked = structuredClone(sword6);
+  storedButLocked.unlockedJobs = [];
+  storedButLocked.passives = ['vanguard_oath', null, null, null];
+  normalizePlayer(storedButLocked);
+  check(JSON.stringify(storedButLocked.passives) === '[null,null,null,null]', 'normalizePlayer drops a job passive when its job is not unlocked');
+
+  const sword11 = makePlayer({ level: 11, cls: 'sword', party: [], skills: [] });
+  check(jobStatus(sword11, 'vanguard') === 'available' && jobStatus(sword11, 'bladeborn') === 'tier', 'Lv 11 Warrior must unlock Tier 2 Vanguard before Tier 3 Bladeborn');
+  check(unlockJobFor(sword11, 'bladeborn') === null && sword11.unlockedJobs.length === 0, 'unlockJobFor refuses Tier 3 while Tier 2 is locked');
+  check(eligibleJobs(sword11).map((j) => j.id).join(',') === 'vanguard', 'eligibleJobs offers only Tier 2 until Tier 2 unlocks');
+  unlockJobFor(sword11, 'vanguard');
+  check(jobStatus(sword11, 'bladeborn') === 'available', 'Tier 3 becomes available after Tier 2 unlocks');
+  const bladeborn = unlockJobFor(sword11, 'bladeborn');
+  check(bladeborn?.id === 'bladeborn' && jobTier(sword11) === 3, 'Tier 3 Bladeborn unlocks after Vanguard');
+  check(sword11.passives[0] === 'vanguard_oath' && sword11.passives[1] === 'bladeborn_edge', 'each job passive auto-equips into the next open passive slot');
+
+  const staff12 = makePlayer({ level: 12, cls: 'staff', party: [], skills: [] });
+  const staffUnlocked = unlockEligibleJobs(staff12);
+  check(staffUnlocked.map((j) => j.id).join(',') === 'invoker,stormcaller', 'Mage Lv 12 unlocks Invoker then Stormcaller');
+  check(staff12.unlockedJobs.join(',') === 'invoker,stormcaller' && currentJob(staff12)?.id === 'stormcaller' && jobTier(staff12) === 3, 'highest unlocked job sets the current tier (Tier 3 Stormcaller)');
+  check(staff12.passives[0] === 'invoker_surge' && staff12.passives[1] === 'stormcaller_flow', 'chained Mage unlocks auto-equip both job passives in tier order');
+  check(
+    JOBS.filter((j) => j.baseClass === 'staff').every((j) => j.skillIds.every((id) => staff12.ownedSkills[id] === 1)),
+    'both Mage jobs grant all 12 job skills',
+  );
+  check(staff12.ownedSkills['bastion_crash'] === undefined, 'Mage unlock does not grant Warrior job skills');
+  check(eligibleJobs(staff12).length === 0 && unlockEligibleJobs(staff12).length === 0, 'unlocking again grants nothing');
+
+  // A summon unlocks eligible jobs and keeps pity and rates unchanged.
+  const puller = makePlayer({ level: 6, cls: 'sword', party: [], skills: [] });
+  puller.dawnium = 1000;
+  puller.gacha = { pityRare: 0, pityEpic: 0, pityLegend: 69, totalPulls: 0 };
+  const pulled = pullGacha(puller, 1);
+  check(!!pulled && pulled.unlockedJobs.length === 1 && pulled.unlockedJobs[0].id === 'vanguard', 'a summon unlocks the ready job for the base class');
+  check(!!pulled && pulled.player.unlockedJobs.includes('vanguard') && pulled.unlockedJobs[0].skillIds.every((id) => pulled.player.ownedSkills[id] === 1), 'summon-unlocked job grants its skills');
+  check(!!pulled && pulled.player.passives[0] === 'vanguard_oath', 'summon-unlocked job auto-equips its passive');
+  check(!!pulled && pulled.player.gacha.pityLegend === 0 && pulled.results[0].skill.rarity === 'legendary', 'summon job unlock keeps Legendary pity at 70');
+  const lowPuller = makePlayer({ level: 5, cls: 'sword', party: [], skills: [] });
+  lowPuller.dawnium = 1000;
+  const lowPull = pullGacha(lowPuller, 1);
+  check(!!lowPull && lowPull.unlockedJobs.length === 0 && lowPull.player.unlockedJobs.length === 0, 'a summon below the level gate unlocks no job');
+
+  check(normalizeUnlockedJobs(['constructor', 'vanguard', 'vanguard', 'ghost']).join(',') === 'vanguard', 'normalizeUnlockedJobs keeps only real unique job ids');
+  check(
+    jobsUnlockedByLevel('sword', 5, 6).map((j) => j.name).join(',') === 'Vanguard' &&
+      jobsUnlockedByLevel('sword', 6, 10).length === 0 &&
+      jobsUnlockedByLevel('staff', 10, 11).map((j) => j.name).join(',') === 'Stormcaller',
+    'level-up job gates fire at Lv 6 and Lv 11',
+  );
+}
+
+{
+  // Store: Summon unlock action, job passive gate and job tier switching.
+  actions.newGame();
+  const freshStore = getGameState().player!;
+  check(freshStore.unlockedJobs.length === 0 && jobTier(freshStore) === 1, 'new store player starts at Tier 1 with no jobs');
+  actions.unlockJob('vanguard');
+  check(getGameState().player!.unlockedJobs.length === 0, 'Summon refuses Vanguard before Lv 6');
+  actions.equipPassive(0, 'vanguard_oath');
+  check(getGameState().player!.passives[0] === null, 'equipPassive refuses a locked job passive');
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 12 * 3600 * 1000;
+  try {
+    actions.claimIdle(true);
+  } finally {
+    Date.now = realNow;
+  }
+  const leveled = getGameState().player!;
+  check(leveled.level >= 11, `idle XP reaches Lv ${leveled.level} (both job tiers open)`);
+  actions.unlockJob('vanguard');
+  const afterVanguard = getGameState().player!;
+  check(afterVanguard.unlockedJobs.join(',') === 'vanguard' && jobTier(afterVanguard) === 2, 'Summon unlocks Tier 2 Vanguard at Lv 6+');
+  check(afterVanguard.passives[0] === 'vanguard_oath' && equippedPassives(afterVanguard)[0] === 'vanguard_oath', 'Summon unlock auto-equips the job passive');
+  actions.unlockJob('invoker');
+  check(getGameState().player!.unlockedJobs.join(',') === 'vanguard', 'Summon refuses Invoker while playing Warrior');
+  actions.unlockJob('bladeborn');
+  const afterBladeborn = getGameState().player!;
+  check(afterBladeborn.unlockedJobs.join(',') === 'vanguard,bladeborn' && jobTier(afterBladeborn) === 3 && currentJob(afterBladeborn)?.id === 'bladeborn', 'Summon unlocks Tier 3 Bladeborn at Lv 11+');
+  check(afterBladeborn.passives[1] === 'bladeborn_edge', 'second job passive fills the next open slot');
+  check(
+    JOBS.find((j) => j.id === 'bladeborn')!.skillIds.every((id) => id in afterBladeborn.ownedSkills),
+    'Summon job unlock adds the 6 Bladeborn skills to owned skills',
+  );
+  actions.switchClass('staff');
+  const asStaff = getGameState().player!;
+  check(currentJob(asStaff) === null && jobTier(asStaff) === 1, 'switching to Mage shows Tier 1 until a Mage job unlocks');
+  actions.unlockJob('invoker');
+  check(getGameState().player!.unlockedJobs.includes('invoker') && jobTier(getGameState().player!) === 2, 'Summon unlocks Mage Tier 2 Invoker after switching class');
+  check(getGameState().player!.passives[2] === 'invoker_surge', 'Invoker passive auto-equips into the first free slot');
+  actions.equipPassive(0, 'invoker_surge');
+  const withInvokerPassive = getGameState().player!;
+  check(withInvokerPassive.passives[0] === 'invoker_surge' && equippedPassives(withInvokerPassive).includes('invoker_surge'), 'equipPassive moves an unlocked job passive and keeps it in the equipped list');
+  check(
+    heroStats(withInvokerPassive).atk > heroStats({ ...withInvokerPassive, passives: [null, null, null, null] }).atk,
+    'equipped job passive applies in store hero stats',
+  );
+  actions.unlockJob('ghost');
+  check(getGameState().player!.unlockedJobs.length === 3, 'Summon ignores unknown job ids');
+  actions.pull(1);
+  const afterPull = getGameState().player!;
+  check(afterPull.unlockedJobs.includes('stormcaller') && jobTier(afterPull) === 3, 'a Summon pull unlocks Stormcaller for the Mage at Lv 11+');
+  check(afterPull.passives[2] === 'stormcaller_flow' && equippedPassives(afterPull).includes('stormcaller_flow'), 'pulled job passive auto-equips into the free slot');
+  actions.closeGachaReveal();
+}
+
+// ---------------------------------------------------------------------------
+// 7. Battle simulations
 // ---------------------------------------------------------------------------
 
 function makePlayer(opts: {
