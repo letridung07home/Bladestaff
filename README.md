@@ -29,9 +29,15 @@ Progress saves automatically in the browser (`localStorage` key `bladestaff_save
   stages can auto-repeat.
 - **Dual-class hero**: Switch between Warrior (sword) and Mage (staff) at any time.
   The class sets your basic attack and ultimate; both Sword and Staff skills can be equipped.
-- **Skill loadout and gacha**: Four slots unlock at Lv 1, 2, 5 and 9. Slots keep their level,
-  so a new skill inherits the slot level. Summon 35 skills (31 in the pool) for 100 Dawnium
-  (×1) or 900 (×10). Rates: Common 69%, Rare 22%, Epic 8%, Legendary 1%.
+- **4 advanced jobs**: Each base class has two advanced job tiers. Warrior: **Vanguard**
+  (Tier 2, Lv 6) then **Bladeborn** (Tier 3, Lv 11). Mage: **Invoker** (Tier 2, Lv 6) then
+  **Stormcaller** (Tier 3, Lv 11). Unlock a job in Summon, or with any summon pull, once the
+  active base class reaches the needed level; Tier 3 also needs the Tier 2 job first. Each
+  job grants its own passive and 6 job skills. Hero shows your current job tier.
+- **Skill loadout and gacha**: 84 skills across both classes and all six elements, with 80
+  skills in the summon pool. Four slots unlock at Lv 1, 2, 5 and 9. Slots keep their level,
+  so a new skill inherits the slot level. Summon for 100 Dawnium (×1) or 900 (×10).
+  Rates: Common 69%, Rare 22%, Epic 8%, Legendary 1%.
   Pity: Rare within 10, Epic within 30, Legendary within 70. Duplicates refund Dawnium.
 - **Gear**: Weapon, helm, armor, boots and off-hand (Lv 8). Enhance to +15 with gold and
   Refine Ore, equip from the bag, compare stats, or salvage spare gear.

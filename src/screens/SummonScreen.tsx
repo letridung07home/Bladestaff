@@ -1,6 +1,19 @@
 import { Icon } from '../components/Icon';
-import { GACHA_COST_10, GACHA_COST_1 } from '../game/engine';
-import { DUPE_REFUND, GACHA_RATES, PITY, RARITY_COLOR, RARITY_NAME, SKILLS } from '../game/skills';
+import { GACHA_COST_10, GACHA_COST_1, currentJob, eligibleJobs, jobStatus, jobTier } from '../game/engine';
+import {
+  CLASS_TITLE,
+  DUPE_REFUND,
+  ELEMENT_INFO,
+  GACHA_RATES,
+  JOBS,
+  PITY,
+  RARITY_COLOR,
+  RARITY_NAME,
+  SKILLS,
+  getJob,
+  getPassive,
+  jobSkills,
+} from '../game/skills';
 import { actions, useGame } from '../game/store';
 import { fmt } from '../ui';
 import type { Rarity } from '../game/types';
@@ -13,6 +26,10 @@ export function SummonScreen() {
   const g = p.gacha;
   const ownedCount = SKILLS.filter((sk) => sk.id in p.ownedSkills).length;
   const poolCount = SKILLS.filter((sk) => sk.pool).length;
+  const curJob = currentJob(p);
+  const tier = jobTier(p);
+  const unlockedJobCount = JOBS.filter((job) => jobStatus(p, job.id) === 'unlocked').length;
+  const readyJobCount = eligibleJobs(p).length;
   const canPull1 = p.dawnium >= GACHA_COST_1;
   const canPull10 = p.dawnium >= GACHA_COST_10;
 
@@ -39,7 +56,7 @@ export function SummonScreen() {
           </div>
           <h3 className="summon-title">Call Forth a New Skill</h3>
           <p className="summon-desc">
-            Summon skills, not heroes. Every skill can be equipped by the Chosen Adventurer — mix Sword and Staff freely.
+            Summon skills, not heroes. Every skill can be equipped by the Chosen Adventurer — mix Sword and Staff freely. Advanced jobs unlock here as your base class reaches the needed level.
           </p>
         </div>
         <div className="summon-btns">
@@ -104,6 +121,76 @@ export function SummonScreen() {
         </p>
       </section>
 
+      <section className="card">
+        <div className="card-head">
+          <h3>Advanced Jobs</h3>
+          <span className="muted small">
+            Tier {tier} · {unlockedJobCount}/{JOBS.length} unlocked{readyJobCount > 0 ? ` · ${readyJobCount} ready` : ''}
+          </span>
+        </div>
+        <p className="sheet-note" style={{ marginTop: 0 }}>
+          <Icon name="info" size={12} /> Reach the needed level with a base class, then unlock its Tier 2 job here or with any summon. Each job grants a passive and {JOBS[0].skillIds.length} skills.
+        </p>
+        <div className="collection">
+          {JOBS.map((job) => {
+            const status = jobStatus(p, job.id);
+            const el = ELEMENT_INFO[job.element];
+            const passive = getPassive(job.passiveId);
+            const skills = jobSkills(job);
+            const baseName = CLASS_TITLE[job.baseClass];
+            const active = curJob?.id === job.id;
+            const prevJob = job.requires ? getJob(job.requires) : undefined;
+            return (
+              <div
+                key={job.id}
+                className="coll-row"
+                style={{
+                  ['--rc' as string]: active ? RARITY_COLOR.legendary : status === 'unlocked' ? RARITY_COLOR.epic : '#c9b28b',
+                  ['--ec' as string]: el.color,
+                }}
+              >
+                <span className="coll-ico">
+                  <Icon name={status === 'unlocked' ? job.icon : 'lock'} size={18} />
+                </span>
+                <div className="coll-body">
+                  <div className="coll-name">
+                    {job.name} <em style={{ color: '#a06a22' }}>Tier {job.tier} · {baseName}</em>
+                    {active && <span className="badge badge-gold">Current job</span>}
+                    {status === 'unlocked' && !active && <span className="badge">Unlocked</span>}
+                    {status === 'available' && <span className="badge badge-green">Ready</span>}
+                  </div>
+                  <div className="coll-meta">
+                    {job.title} · <i style={{ color: el.color }}>{el.name}</i> · Lv {job.unlockLevel} · {skills.length} skills
+                    {passive ? ` · Passive: ${passive.name}` : ''}
+                  </div>
+                  <div className="coll-desc">
+                    {job.desc} Skills: {skills.map((sk) => sk.name).join(', ')}.
+                  </div>
+                </div>
+                {status === 'available' ? (
+                  <button className="btn btn-sm btn-primary" onClick={() => actions.unlockJob(job.id)}>
+                    <Icon name="crown" size={13} /> Unlock
+                  </button>
+                ) : status === 'unlocked' ? (
+                  <span className="badge badge-gold"><Icon name="check" size={10} /> Tier {job.tier}</span>
+                ) : (
+                  <span className="muted small" style={{ flex: 'none', maxWidth: 82, textAlign: 'right' }}>
+                    {status === 'level'
+                      ? `Needs Lv ${job.unlockLevel}`
+                      : status === 'class'
+                        ? `Play ${baseName}`
+                        : `${prevJob?.name ?? 'Tier 2'} first`}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <p className="sheet-note">
+          <Icon name="info" size={12} /> Current class: {CLASS_TITLE[p.cls]} · {curJob ? `Tier ${curJob.tier} ${curJob.name}` : 'Tier 1 base class'}. Switch class in Hero to unlock the other job path. Tier 3 jobs need their Tier 2 job first.
+        </p>
+      </section>
+
       <section className="card collection-stats">
         <div>
           <span className="kicker">Collection</span>
@@ -112,6 +199,10 @@ export function SummonScreen() {
         <div>
           <span className="kicker">Gacha Pool</span>
           <b>{poolCount} skills · {g.totalPulls} {g.totalPulls === 1 ? 'pull' : 'pulls'} made</b>
+        </div>
+        <div>
+          <span className="kicker">Advanced Jobs</span>
+          <b>{unlockedJobCount} / {JOBS.length} unlocked · {JOBS.length / 2} tiers per class</b>
         </div>
       </section>
     </div>

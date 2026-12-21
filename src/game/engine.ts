@@ -1,6 +1,6 @@
 import type { IconName } from '../components/Icon';
 import { COMPANION_MAP } from './companions';
-import { DUPE_REFUND, GACHA_POOL, STARTER_SKILLS, getPassive, passiveStatsAt } from './skills';
+import { DUPE_REFUND, GACHA_POOL, JOBS, STARTER_SKILLS, getJob, getPassive, passiveStatsAt } from './skills';
 import { MAP_H, MAP_W, REGION_MAP, REGION_ORDER, REGIONS } from './world';
 import type {
   BattleRewards,
@@ -8,7 +8,10 @@ import type {
   GachaResult,
   GearItem,
   GearSlot,
+  HeroClass,
   HeroStats,
+  JobDef,
+  JobTier,
   MerchantState,
   PassiveStat,
   PlayerState,
@@ -271,22 +274,25 @@ export function normalizeCastOrder(order: unknown): number[] {
   return out;
 }
 
-/** Cleans a passives list into 4 entries with known, unique passive ids. Slots locked at `level` are cleared. */
-export function normalizePassives(list: unknown, level?: number): (string | null)[] {
+/** Cleans a passives list into 4 entries with known, unique passive ids. Slots locked at `level` are cleared, and job passives need their job in `unlockedJobs`. */
+export function normalizePassives(list: unknown, level?: number, unlockedJobs?: string[]): (string | null)[] {
   const raw: unknown[] = Array.isArray(list) ? list : [];
   const seen = new Set<string>();
+  const unlocked = new Set(unlockedJobs ?? []);
   return Array.from({ length: MAX_PASSIVE_SLOTS }, (_, i) => {
     if (level !== undefined && level < PASSIVE_SLOT_UNLOCK[i]) return null;
     const def = getPassive(raw[i]);
     if (!def || seen.has(def.id)) return null;
+    if (def.job && !unlocked.has(def.job)) return null;
     seen.add(def.id);
     return def.id;
   });
 }
 
-/** Fills fields that old saves do not have: 4 empty passive slots and cast order 1-2-3-4. */
+/** Fills fields that old saves do not have: unlocked jobs, 4 empty passive slots and cast order 1-2-3-4. */
 export function normalizePlayer(p: PlayerState): PlayerState {
-  p.passives = normalizePassives(p.passives, p.level ?? 1);
+  p.unlockedJobs = normalizeUnlockedJobs(p.unlockedJobs);
+  p.passives = normalizePassives(p.passives, p.level ?? 1, p.unlockedJobs);
   p.castOrder = normalizeCastOrder(p.castOrder);
   return p;
 }
@@ -295,11 +301,16 @@ export function unlockedPassiveSlotCount(level: number): number {
   return PASSIVE_SLOT_UNLOCK.filter((l) => level >= l).length;
 }
 
+/** Equipped passive ids in slot order, including unlocked job passives. */
+export function equippedPassives(p: PlayerState): (string | null)[] {
+  return normalizePassives(p.passives, p.level ?? 1, normalizeUnlockedJobs(p.unlockedJobs));
+}
+
 /** Combined bonuses of the equipped passives in unlocked slots, as fractions. */
 export function passiveTotals(p: PlayerState): Record<PassiveStat, number> {
   const out: Record<PassiveStat, number> = { atk: 0, hp: 0, def: 0, crit: 0, cooldown: 0 };
   const level = p.level ?? 1;
-  for (const id of normalizePassives(p.passives, level)) {
+  for (const id of equippedPassives(p)) {
     const def = getPassive(id);
     if (!def) continue;
     const bonus = passiveStatsAt(def, level);
@@ -416,10 +427,117 @@ export function idlePending(p: PlayerState, now: number) {
 }
 
 // ---------------------------------------------------------------------------
+// Advanced jobs
+// ---------------------------------------------------------------------------
+
+export type JobStatus = 'unlocked' | 'available' | 'level' | 'class' | 'tier';
+
+/** Cleans a job list to known, unique job ids. */
+export function normalizeUnlockedJobs(list: unknown): string[] {
+  const out: string[] = [];
+  if (Array.isArray(list)) {
+    for (const v of list) {
+      const job = getJob(v);
+      if (job && !out.includes(job.id)) out.push(job.id);
+    }
+  }
+  return out;
+}
+
+export function isJobUnlocked(p: PlayerState, jobId: string): boolean {
+  if (!Array.isArray(p.unlockedJobs)) return false;
+  const job = getJob(jobId);
+  return !!job && p.unlockedJobs.includes(job.id);
+}
+
+/** Highest unlocked job for a base class, or null when that class is still Tier 1. */
+export function jobForClass(p: PlayerState, cls: HeroClass): JobDef | null {
+  let best: JobDef | null = null;
+  for (const job of JOBS) {
+    if (job.baseClass !== cls || !isJobUnlocked(p, job.id)) continue;
+    if (!best || job.tier > best.tier) best = job;
+  }
+  return best;
+}
+
+/** Current job of the active base class. Null means Tier 1 (base class only). */
+export function currentJob(p: PlayerState): JobDef | null {
+  return jobForClass(p, p.cls);
+}
+
+/** Job tier of the active base class: 1 for the base class, 2 or 3 for an advanced job. */
+export function jobTier(p: PlayerState): JobTier {
+  return currentJob(p)?.tier ?? 1;
+}
+
+/** Why a job can or cannot be unlocked yet. */
+export function jobStatus(p: PlayerState, jobId: string): JobStatus {
+  const job = getJob(jobId);
+  if (!job) return 'class';
+  if (isJobUnlocked(p, job.id)) return 'unlocked';
+  if (p.level < job.unlockLevel) return 'level';
+  if (p.cls !== job.baseClass) return 'class';
+  if (job.requires && !isJobUnlocked(p, job.requires)) return 'tier';
+  return 'available';
+}
+
+/** Jobs for the active base class that are ready to unlock. */
+export function eligibleJobs(p: PlayerState): JobDef[] {
+  return JOBS.filter((job) => jobStatus(p, job.id) === 'available');
+}
+
+/** True when a passive can be equipped: base passives always, job passives only after their job is unlocked. */
+export function passiveAvailable(p: PlayerState, passiveId: string): boolean {
+  const def = getPassive(passiveId);
+  if (!def) return false;
+  return !def.job || isJobUnlocked(p, def.job);
+}
+
+/** Unlocks one job on a draft player. The active base class, hero level and Tier 2 prerequisite must be met. Auto-equips the job passive into the first open passive slot. Returns the job, or null if locked. */
+export function unlockJobFor(p: PlayerState, jobId: string): JobDef | null {
+  const job = getJob(jobId);
+  if (!job) return null;
+  p.unlockedJobs = normalizeUnlockedJobs(p.unlockedJobs);
+  if (p.unlockedJobs.includes(job.id)) return null;
+  if (p.cls !== job.baseClass || p.level < job.unlockLevel) return null;
+  if (job.requires && !p.unlockedJobs.includes(job.requires)) return null;
+  p.unlockedJobs.push(job.id);
+  const passive = getPassive(job.passiveId);
+  const passives = normalizePassives(p.passives, p.level, p.unlockedJobs);
+  if (passive && passive.job === job.id && !passives.includes(passive.id)) {
+    const open = PASSIVE_SLOT_UNLOCK.findIndex((lv, i) => p.level >= lv && !passives[i]);
+    if (open >= 0) passives[open] = passive.id;
+  }
+  p.passives = passives;
+  for (const skillId of job.skillIds) {
+    if (!(skillId in p.ownedSkills)) p.ownedSkills[skillId] = 1;
+  }
+  return job;
+}
+
+/** Unlocks every job the active base class qualifies for, in tier order. Summon pulls call this. */
+export function unlockEligibleJobs(p: PlayerState): JobDef[] {
+  const out: JobDef[] = [];
+  p.unlockedJobs = normalizeUnlockedJobs(p.unlockedJobs);
+  for (const job of JOBS) {
+    if (job.baseClass !== p.cls || p.level < job.unlockLevel || p.unlockedJobs.includes(job.id)) continue;
+    if (job.requires && !p.unlockedJobs.includes(job.requires)) continue;
+    const unlocked = unlockJobFor(p, job.id);
+    if (unlocked) out.push(unlocked);
+  }
+  return out;
+}
+
+/** Jobs whose level gate opens for `cls` between two hero levels. */
+export function jobsUnlockedByLevel(cls: HeroClass, fromLevel: number, toLevel: number): JobDef[] {
+  return JOBS.filter((job) => job.baseClass === cls && job.unlockLevel > fromLevel && job.unlockLevel <= toLevel);
+}
+
+// ---------------------------------------------------------------------------
 // Skill gacha
 // ---------------------------------------------------------------------------
 
-export function pullGacha(p: PlayerState, count: 1 | 10): { player: PlayerState; results: GachaResult[]; cost: number } | null {
+export function pullGacha(p: PlayerState, count: 1 | 10): { player: PlayerState; results: GachaResult[]; cost: number; unlockedJobs: JobDef[] } | null {
   const cost = count === 1 ? GACHA_COST_1 : GACHA_COST_10;
   if (p.dawnium < cost) return null;
   const next: PlayerState = structuredClone(p);
@@ -461,7 +579,9 @@ export function pullGacha(p: PlayerState, count: 1 | 10): { player: PlayerState;
     next.gacha.totalPulls += 1;
     results.push({ skill, isNew, refund });
   }
-  return { player: next, results, cost };
+  // A summon also breaks the seal on every advanced job the active base class has reached.
+  const unlockedJobs = unlockEligibleJobs(next);
+  return { player: next, results, cost, unlockedJobs };
 }
 
 // ---------------------------------------------------------------------------
@@ -642,6 +762,7 @@ export function createNewPlayer(now = Date.now()): PlayerState {
   const p: PlayerState = {
     name: 'Chosen',
     cls: 'sword',
+    unlockedJobs: [],
     level: 1,
     xp: 0,
     gold: 300,

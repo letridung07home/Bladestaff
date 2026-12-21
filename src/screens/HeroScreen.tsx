@@ -17,12 +17,17 @@ import {
   PASSIVE_SLOT_UNLOCK,
   SLOT_UNLOCK,
   companionStats,
+  currentJob,
   enhanceCost,
+  equippedPassives,
   gearStatText,
   heroStats,
   itemPower,
+  jobForClass,
+  jobStatus,
+  jobTier,
   normalizeCastOrder,
-  normalizePassives,
+  passiveAvailable,
   passiveTotals,
   salvageValue,
   slotPowerMul,
@@ -33,6 +38,7 @@ import {
   ELEMENT_INFO,
   HERO_BASIC,
   HERO_ULT,
+  JOBS,
   PASSIVES,
   PASSIVE_STATS,
   PASSIVE_STAT_INFO,
@@ -42,7 +48,10 @@ import {
   SKILLS,
   SKILL_MAP,
   formatPassiveStat,
+  getJob,
   getPassive,
+  jobPassive,
+  jobSkills,
   passiveSummary,
   skillTypeLabel,
 } from '../game/skills';
@@ -112,6 +121,11 @@ function Overview() {
   const st = heroStats(p);
   const need = xpToNext(p.level);
   const cls = CLASS_INFO[p.cls];
+  const job = currentJob(p);
+  const tier = jobTier(p);
+  const unlockedJobs = p.unlockedJobs ?? [];
+  const nextJob =
+    JOBS.filter((j) => j.baseClass === p.cls && !unlockedJobs.includes(j.id)).sort((a, b) => a.tier - b.tier)[0] ?? null;
 
   return (
     <>
@@ -123,9 +137,11 @@ function Overview() {
         </div>
         <div className="hero-card-body">
           <div className="hero-name">
-            {p.name} <span className="hero-class-tag">{cls.name}</span>
+            {p.name} <span className="hero-class-tag">{cls.name} · Tier {tier}</span>
           </div>
-          <div className="hero-sub">Lv {p.level} · {p.companionsUnlocked.length}/6 companions · {p.statues.length}/4 statues</div>
+          <div className="hero-sub">
+            Lv {p.level} · {job ? `${job.name} · ${job.title}` : 'Tier 1 base class'} · {p.companionsUnlocked.length}/6 companions · {p.statues.length}/4 statues
+          </div>
           <div className="xp-bar big">
             <div className="xp-bar-fill" style={{ width: pctWidth(p.xp, need) }} />
             <span className="xp-bar-text">XP {fmt(p.xp)} / {fmt(need)}</span>
@@ -144,6 +160,11 @@ function Overview() {
             const info = CLASS_INFO[c];
             const basic = HERO_BASIC[c];
             const ult = HERO_ULT[c];
+            const cJob = jobForClass(p, c);
+            const cTier = cJob?.tier ?? 1;
+            const cPassive = cJob ? jobPassive(cJob) : null;
+            const cNext =
+              JOBS.filter((j) => j.baseClass === c && !unlockedJobs.includes(j.id)).sort((a, b) => a.tier - b.tier)[0] ?? null;
             return (
               <button key={c} className={`class-card ${c} ${active ? 'active' : ''}`} onClick={() => actions.switchClass(c)}>
                 <div className="class-art" style={{ backgroundImage: `url(${HERO_ART[c]})` }}>
@@ -168,7 +189,16 @@ function Overview() {
                   <div className="class-line">
                     <Icon name={ult.icon} size={12} /> <b>{ult.name}</b> — ultimate, all foes
                   </div>
-                  <div className="class-cta">{active ? 'Current class' : 'Tap to switch'}</div>
+                  <div className="class-line">
+                    <Icon name="crown" size={12} /> <b>Tier {cTier}{cJob ? ` · ${cJob.name}` : ' · Base class'}</b>
+                    {cNext ? ` — next: ${cNext.name} (Lv ${cNext.unlockLevel})` : ' — top tier reached'}
+                  </div>
+                  {cJob && cPassive && (
+                    <div className="class-line">
+                      <Icon name={cPassive.icon} size={12} /> <b>{cPassive.name}</b> — {passiveSummary(cPassive, p.level)}
+                    </div>
+                  )}
+                  <div className="class-cta">{active ? `Current class · Tier ${cTier}` : 'Tap to switch'}</div>
                 </div>
               </button>
             );
@@ -176,6 +206,62 @@ function Overview() {
         </div>
         <p className="sheet-note">
           <Icon name="info" size={12} /> Your class sets your basic attack and ultimate. You can still equip both Sword and Staff skills.
+        </p>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>Job Tier</h3>
+          <span className="muted small">{cls.name} · Tier {tier}{job ? ` ${job.name}` : ''}</span>
+        </div>
+        <div className="collection">
+          {JOBS.filter((j) => j.baseClass === p.cls).map((j) => {
+            const status = jobStatus(p, j.id);
+            const jp = jobPassive(j);
+            const skills = jobSkills(j);
+            const el = ELEMENT_INFO[j.element];
+            const active = job?.id === j.id;
+            return (
+              <div
+                key={j.id}
+                className="coll-row"
+                style={{
+                  ['--rc' as string]: active ? RARITY_COLOR.legendary : status === 'unlocked' ? RARITY_COLOR.epic : '#c9b28b',
+                  ['--ec' as string]: el.color,
+                }}
+              >
+                <span className="coll-ico">
+                  <Icon name={status === 'unlocked' ? j.icon : 'lock'} size={18} />
+                </span>
+                <div className="coll-body">
+                  <div className="coll-name">
+                    Tier {j.tier} · {j.name} <em style={{ color: el.color }}>{j.title}</em>
+                    {active && <span className="badge badge-gold">Current job</span>}
+                    {status === 'unlocked' && !active && <span className="badge">Unlocked</span>}
+                    {status === 'available' && <span className="badge badge-green">Ready in Summon</span>}
+                  </div>
+                  <div className="coll-meta">
+                    {active
+                      ? 'Active tier'
+                      : status === 'unlocked'
+                        ? 'Unlocked'
+                        : status === 'available'
+                          ? 'Unlock it in Summon'
+                          : status === 'tier'
+                            ? `Unlock ${getJob(j.requires ?? '')?.name ?? 'Tier 2'} in Summon first`
+                            : `Needs Lv ${j.unlockLevel} as ${CLASS_INFO[j.baseClass].name}`}
+                    {jp ? ` · Passive: ${jp.name} (${passiveSummary(jp, p.level)})` : ''} · {skills.length} skills
+                  </div>
+                  <div className="coll-desc">
+                    {status === 'unlocked' ? `${j.desc} Skills: ${skills.map((sk) => sk.name).join(', ')}.` : j.desc}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="sheet-note">
+          <Icon name="info" size={12} /> Summon unlocks each job when its base class reaches the needed level. Each job grants its passive and {JOBS[0].skillIds.length} skills{nextJob ? `. Next ${cls.name} job: ${nextJob.name} at Lv ${nextJob.unlockLevel}` : ''}.
         </p>
       </section>
 
@@ -534,6 +620,9 @@ function SkillsTab() {
   const owned = ownedSkills(p);
   const basic = HERO_BASIC[p.cls];
   const ult = HERO_ULT[p.cls];
+  const job = currentJob(p);
+  const tier = jobTier(p);
+  const jobPas = job ? jobPassive(job) : null;
   const castOrder = normalizeCastOrder(p.castOrder);
 
   return (
@@ -590,8 +679,8 @@ function SkillsTab() {
 
       <section className="card kit-card">
         <div className="card-head">
-          <h3>{CLASS_INFO[p.cls].name} Kit</h3>
-          <span className="muted small">Set by your class</span>
+          <h3>{CLASS_INFO[p.cls].name} Kit · Tier {tier}{job ? ` ${job.name}` : ''}</h3>
+          <span className="muted small">{job ? `${job.name} job` : 'Base class'}</span>
         </div>
         <div className="kit-row">
           <span className="kit-ico"><Icon name={basic.icon} size={16} /></span>
@@ -601,6 +690,15 @@ function SkillsTab() {
           <span className="kit-ico"><Icon name={ult.icon} size={16} /></span>
           <div><b>{ult.name} <em>Ultimate</em></b><span>{ult.desc}</span></div>
         </div>
+        {job && jobPas && (
+          <div className="kit-row">
+            <span className="kit-ico"><Icon name={jobPas.icon} size={16} /></span>
+            <div>
+              <b>{jobPas.name} <em>Job passive · Tier {job.tier}</em></b>
+              <span>{passiveSummary(jobPas, p.level)} — {jobPas.desc} Equip it in the Passive tab.</span>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="card">
@@ -650,14 +748,11 @@ function SkillsTab() {
 // Passive
 // ---------------------------------------------------------------------------
 
-function equippedPassiveIds(p: PlayerState): (string | null)[] {
-  return normalizePassives(p.passives, p.level);
-}
-
 function PassivePicker({ slotIdx, onClose }: { slotIdx: number; onClose: () => void }) {
   const s = useGame();
   const p = s.player!;
-  const slots = equippedPassiveIds(p);
+  const slots = equippedPassives(p);
+  const available = PASSIVES.filter((def) => passiveAvailable(p, def.id));
 
   return (
     <PickerFrame
@@ -681,7 +776,7 @@ function PassivePicker({ slotIdx, onClose }: { slotIdx: number; onClose: () => v
               <Icon name="close" size={14} /> Unequip this slot
             </button>
           )}
-          {PASSIVES.map((def) => {
+          {available.map((def) => {
             const el = ELEMENT_INFO[def.element];
             const eqSlot = slots.indexOf(def.id);
             const here = eqSlot === slotIdx;
@@ -701,6 +796,7 @@ function PassivePicker({ slotIdx, onClose }: { slotIdx: number; onClose: () => v
                 <span className="skill-opt-body">
                   <span className="skill-opt-name">
                     {def.name} <em style={{ color: RARITY_COLOR[def.rarity] }}>{RARITY_NAME[def.rarity]}</em>
+                    {def.job && <span className="badge">Job · {getJob(def.job)?.name}</span>}
                     {here && <span className="badge badge-gold">Equipped</span>}
                     {eqSlot >= 0 && !here && <span className="badge">Moves from Slot {eqSlot + 1}</span>}
                   </span>
@@ -720,10 +816,11 @@ function PassiveTab() {
   const s = useGame();
   const p = s.player!;
   const [pickSlot, setPickSlot] = useState<number | null>(null);
-  const slots = equippedPassiveIds(p);
+  const slots = equippedPassives(p);
   const totals = passiveTotals(p);
   const activeStats = PASSIVE_STATS.filter((stat) => totals[stat] > 0);
   const unlockedCount = PASSIVE_SLOT_UNLOCK.filter((lv) => p.level >= lv).length;
+  const available = PASSIVES.filter((def) => passiveAvailable(p, def.id));
 
   const quickEquip = (def: PassiveDef) => {
     const at = slots.indexOf(def.id);
@@ -799,17 +896,17 @@ function PassiveTab() {
           )}
         </div>
         <p className="sheet-note">
-          <Icon name="info" size={12} /> Passive slots unlock at Lv {PASSIVE_SLOT_UNLOCK.join(', ')}. Passives add their stats to your Hero stats and work in every battle. Values grow with your hero level.
+          <Icon name="info" size={12} /> Passive slots unlock at Lv {PASSIVE_SLOT_UNLOCK.join(', ')}. Passives add their stats to your Hero stats and work in every battle. Values grow with your hero level. Job passives appear here after Summon unlocks their job.
         </p>
       </section>
 
       <section className="card">
         <div className="card-head">
           <h3>Passive Collection</h3>
-          <span className="muted small">{PASSIVES.length} passives</span>
+          <span className="muted small">{available.length} of {PASSIVES.length} passives</span>
         </div>
         <div className="collection passive-collection">
-          {PASSIVES.map((def) => {
+          {available.map((def) => {
             const el = ELEMENT_INFO[def.element];
             const eqSlot = slots.indexOf(def.id);
             return (
@@ -824,6 +921,7 @@ function PassiveTab() {
                 <div className="coll-body">
                   <div className="coll-name">
                     {def.name} <em style={{ color: RARITY_COLOR[def.rarity] }}>{RARITY_NAME[def.rarity]}</em>
+                    {def.job && <span className="badge badge-gold">Job · {getJob(def.job)?.name}</span>}
                     {eqSlot >= 0 && <span className="badge">Passive Slot {eqSlot + 1}</span>}
                   </div>
                   <div className="coll-meta">
