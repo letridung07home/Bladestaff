@@ -4,7 +4,7 @@ import type { PlayerState, RegionDef } from '../game/types';
 import { arenaGeom, drawArenaBackdrop, drawArenaFloor, type ArenaGeom } from './arenaArt';
 import { drawVfx2D, type FxDraw } from './battleFx';
 import { clamp, star4 } from './draw';
-import { drawSprite, type SpriteAction, type SpriteSpec } from './sprite2d';
+import { drawSprite, imageReady, preloadSprites, SpriteGate, spriteLoadKey, type SpriteAction, type SpriteSpec } from './sprite2d';
 import { theme2d, type Theme2D } from './theme2d';
 
 interface UnitVis2D {
@@ -92,6 +92,7 @@ export class BattleView2D {
   private regionId = '';
   private th: Theme2D = theme2d('verdantglade');
   private sig = '';
+  private gate: SpriteGate;
   private lastTime = 0;
   private battleStatus: BattleState['status'] = 'fighting';
   private fxPaused = false;
@@ -113,6 +114,8 @@ export class BattleView2D {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('2D canvas is not supported in this browser.');
     this.ctx = ctx;
+    // Stay hidden until the painted sprites and arena for this battle are decoded, so the code-drawn fallback never shows.
+    this.gate = new SpriteGate(container);
 
     this.overlay = document.createElement('div');
     this.overlay.className = 'b3d-overlay';
@@ -169,6 +172,7 @@ export class BattleView2D {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.gate.dispose();
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.clearFx();
@@ -333,6 +337,16 @@ export class BattleView2D {
       bar.classList.toggle('show-name', !!u.hero || !!u.boss);
       if (u.hero) this.cheer(this.units[this.units.length - 1], 1.9);
     }
+    this.ensureSprites();
+  }
+
+  /** Preload the hero, party, stage mob sprites and painted arena before the battle's first frame. */
+  private ensureSprites(): void {
+    const specs = this.units.map((v) => v.spec);
+    const bg = this.bgImg;
+    this.gate.hold(spriteLoadKey(specs, this.regionId), () =>
+      Promise.all([preloadSprites(specs), bg ? imageReady(bg) : Promise.resolve()]),
+    );
   }
 
   /** Short SxS-style speech bubble above an ally's head. */
@@ -806,6 +820,11 @@ export class BattleView2D {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000));
     this.last = now;
+    // Hold the first frame until the painted sprites and arena are decoded (see ensureSprites).
+    if (!this.gate.ready) {
+      this.raf = requestAnimationFrame(this.loop);
+      return;
+    }
     this.time += dt;
     this.updateVfx(dt);
     this.updateUnits(dt);

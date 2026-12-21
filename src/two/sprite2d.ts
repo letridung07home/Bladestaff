@@ -42,13 +42,51 @@ const PAINTED_FEET = 0.953;
 
 const paintedImages = new Map<string, HTMLImageElement>();
 const paintedBroken = new Set<string>();
-const paintedPreloaded = new Set<string>();
+const paintedLoads = new Map<string, Promise<void>>();
+const paintedSetLoads = new Map<string, Promise<void>>();
 const paintedTints = new Map<string, CanvasImageSource>();
 
-/** Load `/art/sprites/<file>.webp` once. Returns null while it loads or when it failed, so callers fall back to code art. */
-function paintedImage(file: string): HTMLImageElement | null {
-  if (typeof Image === 'undefined') return null;
-  if (paintedBroken.has(file)) return null;
+/** Longest wait for one image (load or decode). Failed images resolve at once and keep the code-drawn fallback. */
+const IMAGE_LOAD_TIMEOUT_MS = 8000;
+
+/** Run a wait and resolve when `done` is called, or after the timeout. */
+function settleWithin(run: (done: () => void) => void): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(done, IMAGE_LOAD_TIMEOUT_MS);
+    run(done);
+  });
+}
+
+/** Resolve when an image is loaded and decoded, or when it failed or timed out. */
+export function imageReady(img: HTMLImageElement): Promise<void> {
+  return settleWithin((done) => {
+    const onLoad = (): void => {
+      img.removeEventListener('load', onLoad);
+      img.removeEventListener('error', onLoad);
+      done();
+    };
+    img.addEventListener('load', onLoad);
+    img.addEventListener('error', onLoad);
+    if (img.complete) onLoad();
+  }).then(() =>
+    settleWithin((done) => {
+      if (typeof img.decode !== 'function' || !img.complete || img.naturalWidth === 0) done();
+      else img.decode().then(done, done);
+    }),
+  );
+}
+
+/** Create the image for `/art/sprites/<file>.webp` once. Returns null outside the browser or after a load error. */
+function paintedEntry(file: string): HTMLImageElement | null {
+  if (typeof Image === 'undefined' || paintedBroken.has(file)) return null;
   let img = paintedImages.get(file);
   if (!img) {
     img = new Image();
@@ -57,15 +95,33 @@ function paintedImage(file: string): HTMLImageElement | null {
     img.src = `/art/sprites/${file}.webp`;
     paintedImages.set(file, img);
   }
-  if (!img.complete || img.naturalWidth === 0) return null;
   return img;
 }
 
-/** Fetch every pose of one painted sprite set once, so actions never wait on the network. */
-function preloadPainted(key: string, poses: readonly string[]): void {
-  if (paintedPreloaded.has(key)) return;
-  paintedPreloaded.add(key);
-  for (const pose of poses) paintedImage(`${key}-${pose}`);
+/** Returns the loaded image for one sprite file. Null while it loads or when it failed, so callers fall back to code art. */
+function paintedImage(file: string): HTMLImageElement | null {
+  const img = paintedEntry(file);
+  if (!img || !img.complete || img.naturalWidth === 0) return null;
+  return img;
+}
+
+/** Resolve when one sprite file is loaded and decoded, or when it failed or timed out. */
+function paintedFileReady(file: string): Promise<void> {
+  const known = paintedLoads.get(file);
+  if (known) return known;
+  const img = paintedEntry(file);
+  const p = img === null ? Promise.resolve() : imageReady(img);
+  paintedLoads.set(file, p);
+  return p;
+}
+
+/** Load every pose of one painted set once and resolve when they are decoded, so actions never wait on the network. */
+function preloadPainted(key: string, poses: readonly string[]): Promise<void> {
+  const existing = paintedSetLoads.get(key);
+  if (existing) return existing;
+  const p = Promise.all(poses.map((pose) => paintedFileReady(`${key}-${pose}`))).then(() => undefined);
+  paintedSetLoads.set(key, p);
+  return p;
 }
 
 /** Shared breathing / stride oscillators so pose choice and bounced motion stay in sync. */
@@ -97,11 +153,107 @@ function poseFor(action: SpriteAction, walk: number, t: number, seed: number, fu
   return 'idle';
 }
 
-/** Sprite file prefix for a companion or mob spec, or null when only code art exists. */
-function actorSetFor(spec: SpriteSpec): string | null {
-  if (spec.kind === 'companion') return COMPANION_IDS.includes(spec.id) ? `comp-${spec.id}` : null;
-  if (spec.kind === 'mob') return paintedMobInfo(spec.icon) !== null ? `mob-${spec.icon}` : null;
-  return null;
+interface PaintedSet {
+  /** File prefix, for example `hero-staff` or `mob-slime`. */
+  prefix: string;
+  poses: readonly string[];
+  /** Stable identity of the sprite request, including the mob color variant. */
+  id: string;
+}
+
+/** Painted files and identity for one spec, or null when only code-drawn art exists. */
+function paintedSetFor(spec: SpriteSpec): PaintedSet | null {
+  if (spec.kind === 'hero') {
+    const prefix = `hero-${spec.cls}`;
+    return { prefix, poses: HERO_POSES, id: `hero:${spec.cls}` };
+  }
+  if (spec.kind === 'companion') {
+    if (!COMPANION_IDS.includes(spec.id)) return null;
+    return { prefix: `comp-${spec.id}`, poses: ACTOR_POSES, id: `companion:${spec.id}` };
+  }
+  if (paintedMobInfo(spec.icon) === null) return null;
+  return { prefix: `mob-${spec.icon}`, poses: ACTOR_POSES, id: `mob:${spec.icon}:${spec.color.toLowerCase()}` };
+}
+
+/** Key for a set of sprite specs, used by scenes to tell when their preload set changes. */
+export function spriteLoadKey(specs: readonly SpriteSpec[], extra = ''): string {
+  const ids = new Set<string>();
+  for (const spec of specs) {
+    const set = paintedSetFor(spec);
+    if (set) ids.add(set.id);
+  }
+  return `${extra}|${[...ids].sort().join('|')}`;
+}
+
+/**
+ * Load and decode every painted pose for the given sprites. Scenes await this before their
+ * first frame, so the code-drawn fallback never flashes while images load. Unknown ids and
+ * failed files also resolve, because those sprites keep the code-drawn fallback by design.
+ */
+export function preloadSprites(specs: readonly SpriteSpec[]): Promise<void> {
+  const jobs: Promise<void>[] = [];
+  const seen = new Set<string>();
+  for (const spec of specs) {
+    const set = paintedSetFor(spec);
+    if (!set || seen.has(set.id)) continue;
+    seen.add(set.id);
+    let job = preloadPainted(set.prefix, set.poses);
+    if (spec.kind === 'mob') {
+      // Warm the color-variant cache so the first frame draws the recolored mob at once.
+      job = job.then(() => {
+        for (const pose of set.poses) {
+          const img = paintedImages.get(`${set.prefix}-${pose}`);
+          if (img && img.complete && img.naturalWidth > 0) paintedMobSource(spec.icon, pose, img, spec.color);
+        }
+      });
+    }
+    jobs.push(job);
+  }
+  return Promise.all(jobs).then(() => undefined);
+}
+
+/**
+ * Keeps a scene's mount hidden until the painted images it needs are loaded and decoded, so the
+ * first frame comes from painted art and never from the code-drawn fallback. A newer request
+ * supersedes an older one, and failed or slow images resolve without leaving the scene hidden.
+ */
+export class SpriteGate {
+  private key: string | null = null;
+  private seq = 0;
+  private held = true;
+  private disposed = false;
+
+  constructor(private readonly container: HTMLElement) {
+    container.style.visibility = 'hidden';
+  }
+
+  /** True when the current load resolved and the scene may draw. */
+  get ready(): boolean {
+    return !this.held;
+  }
+
+  /** Hide the mount and wait for `load` when `key` changed since the last call. */
+  hold(key: string, load: () => Promise<unknown>): void {
+    if (this.disposed || key === this.key) return;
+    this.key = key;
+    this.held = true;
+    this.container.style.visibility = 'hidden';
+    const seq = ++this.seq;
+    const release = (): void => {
+      if (seq !== this.seq) return;
+      this.held = false;
+      this.container.style.visibility = '';
+    };
+    void load().then(release, release);
+  }
+
+  /** Stop waiting and release the mount, so a reused container is never left invisible. */
+  dispose(): void {
+    this.disposed = true;
+    this.seq += 1;
+    this.held = true;
+    this.container.style.visibility = '';
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -347,23 +499,17 @@ export function drawSprite(ctx: CanvasRenderingContext2D, spec: SpriteSpec, opts
   const alpha = clamp(opts.alpha ?? 1);
   if (alpha <= 0.01) return;
 
-  if (spec.kind === 'hero') {
-    const key = `hero-${spec.cls}`;
-    preloadPainted(key, HERO_POSES);
-    const img = paintedImage(`${key}-${poseFor(action, walk, t, seed, true)}`);
+  const set = paintedSetFor(spec);
+  if (set) {
+    preloadPainted(set.prefix, set.poses);
+    const pose = poseFor(action, walk, t, seed, spec.kind === 'hero');
+    const img = paintedImage(`${set.prefix}-${pose}`);
     if (img) {
-      drawPaintedActor(ctx, img, opts, action, at, walk, alpha, seed, {
-        shadow: spec.cls === 'staff' ? 0.255 : 0.265,
-      });
-      return;
-    }
-  } else {
-    const setName = actorSetFor(spec);
-    if (setName) {
-      preloadPainted(setName, ACTOR_POSES);
-      const pose = poseFor(action, walk, t, seed, false);
-      const img = paintedImage(`${setName}-${pose}`);
-      if (img) {
+      if (spec.kind === 'hero') {
+        drawPaintedActor(ctx, img, opts, action, at, walk, alpha, seed, {
+          shadow: spec.cls === 'staff' ? 0.255 : 0.265,
+        });
+      } else {
         const info = spec.kind === 'mob' ? paintedMobInfo(spec.icon) : null;
         const look = lookFor(spec);
         const boss = spec.kind === 'mob' && !!spec.boss;
@@ -385,8 +531,8 @@ export function drawSprite(ctx: CanvasRenderingContext2D, spec: SpriteSpec, opts
             glowRgb: look ? (look.orbRgb ?? '255,224,150') : undefined,
           },
         );
-        return;
       }
+      return;
     }
   }
 

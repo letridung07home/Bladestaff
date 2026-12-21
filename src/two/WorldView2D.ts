@@ -6,7 +6,7 @@ import type { HeroClass, RegionDef } from '../game/types';
 import { drawBackdrop, drawIslandBase, drawTile, ISLAND, isoAt, tRand, TH, TW, tileAtWorld } from './worldArt';
 import { drawChest, drawDig, drawFogPuff, drawPortal, drawStatue } from './worldPois';
 import { drawLandmark, drawTileProp } from './worldProps';
-import { drawSprite, type SpriteSpec } from './sprite2d';
+import { drawSprite, preloadSprites, SpriteGate, spriteLoadKey, type SpriteSpec } from './sprite2d';
 import { theme2d, type Theme2D } from './theme2d';
 import { star4 } from './draw';
 
@@ -103,6 +103,7 @@ export class WorldView2D {
   private heroCls: HeroClass | null = null;
   private partySpecs: SpriteSpec[] = [];
   private partyKey = '';
+  private gate: SpriteGate;
 
   private heroPos = { x: 0, y: 0 };
   private heroTile: Step = { x: -99, y: -99 };
@@ -133,6 +134,8 @@ export class WorldView2D {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('2D canvas is not supported in this browser.');
     this.ctx = ctx;
+    // Stay hidden until the painted sprites for this region are decoded, so the code-drawn fallback never shows.
+    this.gate = new SpriteGate(container);
 
     this.resize();
     this.ro = new ResizeObserver(() => this.resize());
@@ -182,6 +185,19 @@ export class WorldView2D {
     this.syncFog(prog.revealed);
     this.syncPois(prog.revealed, prog.collected, prog.bossDefeated);
     this.syncEnemies(prog.revealed, prog.spawnsDeadUntil, prog.bossDefeated);
+    this.ensureSprites();
+  }
+
+  /** Preload the hero, party, region companion and stage mob sprites before the region's first frame. */
+  private ensureSprites(): void {
+    if (!this.region) return;
+    const specs: SpriteSpec[] = [];
+    if (this.heroSpec) specs.push(this.heroSpec);
+    specs.push(...this.partySpecs);
+    specs.push({ kind: 'companion', id: this.region.companion.id });
+    for (const e of this.enemies) specs.push(e.spec);
+    if (this.bossEnemy) specs.push(this.bossEnemy.spec);
+    this.gate.hold(spriteLoadKey(specs), () => preloadSprites(specs));
   }
 
   setInput(x: number, y: number): void {
@@ -197,6 +213,7 @@ export class WorldView2D {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.gate.dispose();
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     const el = this.canvas;
@@ -1062,7 +1079,8 @@ export class WorldView2D {
     this.raf = requestAnimationFrame(this.loop);
     const dt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000));
     this.last = now;
-    if (!this.region) return;
+    // Hold the first frame until the painted sprites are decoded (see ensureSprites).
+    if (!this.region || !this.gate.ready) return;
     this.update(dt);
     this.draw();
   };
