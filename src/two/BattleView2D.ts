@@ -1,7 +1,7 @@
 import { GRID_H, GRID_W, type BattleState, type BattleUnit, type FxItem } from '../game/battle';
 import { COMPANION_MAP } from '../game/companions';
 import type { PlayerState, RegionDef } from '../game/types';
-import { arenaGeom, drawArenaBackdrop, drawArenaFloor, type ArenaGeom } from './arenaArt';
+import { arenaGeom, arenaPaintedGeom, arenaPaintedRect, drawArenaBackdrop, drawArenaFloor, LANE_FILL, laneHalfAt, type ArenaGeom } from './arenaArt';
 import { drawVfx2D, type FxDraw } from './battleFx';
 import { clamp, star4 } from './draw';
 import { drawSprite, imageReady, preloadSprites, SpriteGate, spriteLoadKey, type SpriteAction, type SpriteSpec } from './sprite2d';
@@ -88,6 +88,13 @@ export class BattleView2D {
   private w = 0;
   private h = 0;
   private dpr = 1;
+  private hudTop = 128;
+  private hudBottom = 110;
+  private geomCache: ArenaGeom | null = null;
+  private geomCacheKey = '';
+  private geomPainted = false;
+  /** False until units are snapped to the painted floor layout for this battle. */
+  private layoutReady = false;
 
   private regionId = '';
   private th: Theme2D = theme2d('verdantglade');
@@ -148,6 +155,7 @@ export class BattleView2D {
     this.lastTime = b.time;
     if (sig !== this.sig || restarted) {
       this.sig = sig;
+      this.measureHud();
       this.buildUnits(b, region, player);
     }
 
@@ -190,27 +198,57 @@ export class BattleView2D {
   // Geometry
   // -------------------------------------------------------------------------
 
+  /** Painted arena image once it is decoded, or null while it loads or when it failed. */
+  private paintedArena(): HTMLImageElement | null {
+    const img = this.bgImg;
+    return img && img.complete && img.naturalWidth > 0 ? img : null;
+  }
+
+  /** Measure the HUD bars around the arena so feet stay on the visible courtyard. */
+  private measureHud(): void {
+    const arena = this.container.closest('.battle-arena');
+    if (!arena) return;
+    const self = this.container.getBoundingClientRect();
+    const topEl = arena.querySelector<HTMLElement>('.battle-top');
+    const bottomEl = arena.querySelector<HTMLElement>('.battle-bottom');
+    const top = topEl ? topEl.getBoundingClientRect().bottom - self.top : 0;
+    const bottom = bottomEl ? self.bottom - bottomEl.getBoundingClientRect().top : 0;
+    this.hudTop = top > 0 ? Math.round(top) + 10 : 128;
+    this.hudBottom = bottom > 0 ? Math.round(bottom) + 9 : 110;
+  }
+
   private geom(): ArenaGeom {
-    return arenaGeom(this.w, this.h);
+    const ready = !!this.paintedArena();
+    const key = `${this.w}|${this.h}|${this.regionId}|${this.hudTop}|${this.hudBottom}|${ready ? 1 : 0}`;
+    if (this.geomCache && key === this.geomCacheKey) return this.geomCache;
+    if (ready !== this.geomPainted) {
+      // The painting arrived late (or failed): snap units to the new layout on the next frame.
+      this.geomPainted = ready;
+      this.layoutReady = false;
+    }
+    this.geomCacheKey = key;
+    this.geomCache = ready
+      ? arenaPaintedGeom(this.w, this.h, this.regionId || 'verdantglade', { top: this.hudTop, bottom: this.hudBottom })
+      : arenaGeom(this.w, this.h);
+    return this.geomCache;
   }
 
   /** Screen position (feet) + perspective scale for a fractional grid tile. */
   private tilePoint(fx: number, fy: number): { x: number; y: number; persp: number } {
     const g = this.geom();
-    const nx = ((fx - (GRID_W - 1) / 2) / ((GRID_W - 1) / 2)) * 0.98;
-    const lane = clamp((fy - (GRID_H - 1) / 2) / ((GRID_H - 1) / 2), -1, 1.05);
-    const ty = 0.08 + (lane * 0.5 + 0.5) * 0.88;
-    const half = g.topHalf + (g.botHalf - g.topHalf) * ty;
+    const nx = clamp((fx - (GRID_W - 1) / 2) / ((GRID_W - 1) / 2), -1, 1);
+    const q = clamp((fy - (GRID_H - 1) / 2) / ((GRID_H - 1) / 2), -1, 1);
+    const ty = (q + 1) * 0.5;
     return {
-      x: g.cx + nx * half,
-      y: g.floorTop + (g.floorBottom - g.floorTop) * ty,
-      persp: 0.84 + ty * 0.28,
+      x: g.cx + nx * laneHalfAt(g, q) * LANE_FILL,
+      y: g.laneTop + (g.laneBottom - g.laneTop) * ty,
+      persp: g.perspTop + (g.perspBot - g.perspTop) * ty,
     };
   }
 
   private unitBaseSize(v: { hero: boolean; boss: boolean; spec: SpriteSpec }): number {
-    if (v.hero) return 100;
-    if (v.boss) return 110;
+    if (v.hero) return 98;
+    if (v.boss) return 112;
     if (v.spec.kind === 'companion') return 82;
     return 70;
   }
@@ -225,6 +263,7 @@ export class BattleView2D {
 
   private buildUnits(b: BattleState, region: RegionDef, player: PlayerState): void {
     this.clearFx();
+    this.layoutReady = false;
     this.focusId = null;
     this.focusUntil = 0;
     for (const v of this.units) {
@@ -338,6 +377,20 @@ export class BattleView2D {
       if (u.hero) this.cheer(this.units[this.units.length - 1], 1.9);
     }
     this.ensureSprites();
+  }
+
+  /** Put every unit on its painted-floor tile at once, instead of easing in from fallback spots. */
+  private snapUnits(): void {
+    for (const v of this.units) {
+      const u = this.unitMap.get(v.id);
+      if (!u) continue;
+      const p = this.tilePoint(u.x + v.jx, u.y + v.jy);
+      v.px = p.x;
+      v.py = p.y;
+      v.persp = p.persp;
+      v.sepX = 0;
+      v.sepY = 0;
+    }
   }
 
   /** Preload the hero, party, stage mob sprites and painted arena before the battle's first frame. */
@@ -584,14 +637,18 @@ export class BattleView2D {
       }
     }
     const kOff = 1 - Math.exp(-dt * 9);
+    const laneSpan = g.laneBottom - g.laneTop;
     for (let i = 0; i < n; i++) {
       const v = alive[i];
-      let tx = clamp(ox[i], -70 * g.s, 70 * g.s);
-      let ty = clamp(oy[i], -52 * g.s, 52 * g.s);
-      const minY = g.floorTop + 40 * g.s;
-      const maxY = g.floorBottom - 8 * g.s;
-      if (v.py + ty < minY) ty = minY - v.py;
-      if (v.py + ty > maxY) ty = maxY - v.py;
+      let tx = clamp(ox[i], -58 * g.s, 58 * g.s);
+      let ty = clamp(oy[i], -44 * g.s, 44 * g.s);
+      // Keep fanned-out units on the painted courtyard and inside the screen edges.
+      if (v.py + ty < g.floorTop) ty = g.floorTop - v.py;
+      if (v.py + ty > g.floorBottom) ty = g.floorBottom - v.py;
+      const q = laneSpan > 0.01 ? clamp(((v.py + ty - g.laneTop) / laneSpan) * 2 - 1, -1, 1) : 0;
+      const half = laneHalfAt(g, q);
+      if (v.px + tx < g.cx - half) tx = g.cx - half - v.px;
+      if (v.px + tx > g.cx + half) tx = g.cx + half - v.px;
       v.sepX += (tx - v.sepX) * kOff;
       v.sepY += (ty - v.sepY) * kOff;
     }
@@ -754,18 +811,12 @@ export class BattleView2D {
     }
   }
 
-  /** Painted arena courtyard, scaled to cover the canvas. */
+  /** Painted arena courtyard, scaled to cover the canvas (same rect the feet geometry uses). */
   private drawArenaImage(img: HTMLImageElement): void {
     const ctx = this.ctx;
-    const iw = img.naturalWidth;
-    const ih = img.naturalHeight;
-    const scale = Math.max(this.w / iw, this.h / ih) * 1.02;
-    const dw = iw * scale;
-    const dh = ih * scale;
-    const dx = (this.w - dw) / 2 + Math.sin(this.time * 0.16) * 3;
-    const dy = (this.h - dh) / 2 + Math.cos(this.time * 0.13) * 2;
+    const r = arenaPaintedRect(this.w, this.h, this.regionId || 'verdantglade', { top: this.hudTop, bottom: this.hudBottom });
     ctx.save();
-    ctx.drawImage(img, dx, dy, dw, dh);
+    ctx.drawImage(img, r.x, r.y, r.w, r.h);
     // Warm pooled sunlight across the courtyard.
     const glow = ctx.createRadialGradient(this.w * 0.5, this.h * 0.26, 10, this.w * 0.5, this.h * 0.26, this.h * 0.56);
     glow.addColorStop(0, 'rgba(255,248,220,0.2)');
@@ -793,8 +844,9 @@ export class BattleView2D {
     const rid = this.regionId || 'verdantglade';
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
-    if (this.bgImg && this.bgImg.complete && this.bgImg.naturalWidth > 0) {
-      this.drawArenaImage(this.bgImg);
+    const arena = this.paintedArena();
+    if (arena) {
+      this.drawArenaImage(arena);
     } else {
       drawArenaBackdrop(ctx, this.w, this.h, this.th, rid, this.time);
       drawArenaFloor(ctx, this.w, this.h, this.th, rid, this.time);
@@ -825,6 +877,10 @@ export class BattleView2D {
       this.raf = requestAnimationFrame(this.loop);
       return;
     }
+    if (!this.layoutReady) {
+      this.layoutReady = true;
+      this.snapUnits();
+    }
     this.time += dt;
     this.updateVfx(dt);
     this.updateUnits(dt);
@@ -841,6 +897,7 @@ export class BattleView2D {
     this.w = w;
     this.h = h;
     this.dpr = dpr;
+    this.measureHud();
     this.canvas.width = Math.max(1, Math.round(w * dpr));
     this.canvas.height = Math.max(1, Math.round(h * dpr));
     this.canvas.style.width = `${w}px`;

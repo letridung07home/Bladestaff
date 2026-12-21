@@ -4,24 +4,177 @@ type Ctx = CanvasRenderingContext2D;
 
 export interface ArenaGeom {
   cx: number;
+  /** Unit scale for sprites, rings and effects. */
   s: number;
   horizon: number;
+  /** Feet band on the courtyard floor (screen px), used as the fan-out limit. */
   floorTop: number;
   floorBottom: number;
+  /** Half-width of the lane band at the back/front rows and at the middle row. */
   topHalf: number;
   botHalf: number;
+  midHalf: number;
+  /** 1 = elliptical courtyard arc, 0 = straight trapezoid (code-drawn fallback). */
+  arc: number;
+  /** Screen y of the first and last lane centre. */
+  laneTop: number;
+  laneBottom: number;
+  perspTop: number;
+  perspBot: number;
 }
 
+/** Pixel size of the painted arena images in public/art/arena-*.webp. */
+export const ARENA_ART_W = 880;
+export const ARENA_ART_H = 1184;
+
+interface PaintedFloor {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+}
+
+/** Standing area on each painted courtyard, in arena image pixels. */
+export const ARENA_FLOORS: Record<string, PaintedFloor> = {
+  verdantglade: { cx: 440, cy: 835, rx: 330, ry: 170 },
+  cinder: { cx: 440, cy: 800, rx: 245, ry: 135 },
+  aqualis: { cx: 440, cy: 808, rx: 188, ry: 132 },
+  loong: { cx: 445, cy: 880, rx: 285, ry: 150 },
+};
+
+/** Share of the painted floor radius used by the five grid lanes. */
+export const LANE_SPREAD = 0.72;
+/** Share of the lane width used by the eight grid columns; the rest holds fan-out. */
+export const LANE_FILL = 0.94;
+/** Image scale on a 390 x 844 battle canvas, used as the sprite scale reference. */
+const UNIT_SCALE_REF = 0.727;
+
+export interface ArenaImageRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  scale: number;
+}
+
+/** Space kept clear at the top and bottom of the battle canvas for the HUD. */
+export interface ArenaHudSafe {
+  top: number;
+  bottom: number;
+}
+
+/** Default HUD clearance when no bars are measured yet (117px top bar, 101px bottom deck plus margins). */
+const DEFAULT_HUD: ArenaHudSafe = { top: 128, bottom: 110 };
+
+/** Cover-fit rectangle of the arena painting on a w x h canvas. */
+export function arenaImageRect(w: number, h: number): ArenaImageRect {
+  const scale = Math.max(w / ARENA_ART_W, h / ARENA_ART_H) * 1.02;
+  const dw = ARENA_ART_W * scale;
+  const dh = ARENA_ART_H * scale;
+  return { x: (w - dw) / 2, y: (h - dh) / 2, w: dw, h: dh, scale };
+}
+
+/**
+ * Cover-fit rect for the painting, sized and moved so the painted floor rows sit inside the
+ * HUD-safe play area. If the floor sits low in the image, the painting zooms just enough that its
+ * front row clears the bottom HUD; then it slides within its vertical slack to centre the floor.
+ */
+export function arenaPaintedRect(w: number, h: number, regionId: string, hud: ArenaHudSafe = DEFAULT_HUD): ArenaImageRect {
+  const floor = ARENA_FLOORS[regionId] ?? ARENA_FLOORS.verdantglade;
+  const base = Math.max(w / ARENA_ART_W, h / ARENA_ART_H) * 1.02;
+  const imgBottom = floor.cy + floor.ry * LANE_SPREAD;
+  // Smallest scale that keeps the front row above the bottom HUD when the image bottom is on screen.
+  const floorScale = Math.min(hud.bottom / Math.max(1, ARENA_ART_H - imgBottom), base * 1.6);
+  const scale = Math.max(base, floorScale);
+  const dw = ARENA_ART_W * scale;
+  const dh = ARENA_ART_H * scale;
+  const rect: ArenaImageRect = { x: (w - dw) / 2, y: (h - dh) / 2, w: dw, h: dh, scale };
+  const slack = dh - h;
+  if (slack > 0.5) {
+    const targetCenter = (hud.top + (h - hud.bottom)) / 2;
+    const wantY = targetCenter - floor.cy * scale;
+    rect.y = Math.max(-slack, Math.min(0, wantY));
+  }
+  return rect;
+}
+
+/** Sprite scale that follows the painted courtyard: 0.76 on short phones, 1.14 on tall ones. */
+function unitScaleFor(scale: number): number {
+  return Math.max(0.76, Math.min(scale / UNIT_SCALE_REF, 1.14));
+}
+
+/** Feet geometry mapped from the painted courtyard in the region arena image. */
+export function arenaPaintedGeom(w: number, h: number, regionId: string, hud: ArenaHudSafe = DEFAULT_HUD): ArenaGeom {
+  const floor = ARENA_FLOORS[regionId] ?? ARENA_FLOORS.verdantglade;
+  const rect = arenaPaintedRect(w, h, regionId, hud);
+  const s = unitScaleFor(rect.scale);
+  const cx = rect.x + floor.cx * rect.scale;
+  const rx = floor.rx * rect.scale;
+  // Rows stay inside the painted ellipse and clear of the top and bottom HUD.
+  const safeTop = hud.top;
+  const safeBottom = h - hud.bottom;
+  const laneHalf = floor.ry * LANE_SPREAD;
+  let top = rect.y + (floor.cy - laneHalf) * rect.scale;
+  let bottom = rect.y + (floor.cy + laneHalf) * rect.scale;
+  // Slide the band inside the safe area while there is room; a very short canvas squeezes it.
+  if (bottom > safeBottom) {
+    const shift = Math.min(bottom - safeBottom, Math.max(0, top - safeTop));
+    top -= shift;
+    bottom -= shift;
+  }
+  if (top < safeTop) top = safeTop;
+  if (bottom > safeBottom) bottom = safeBottom;
+  if (bottom < top + 8) bottom = top + 8;
+  // 44*s leaves room for the sprite body beside the screen edge; the 0.9 cap keeps the back and
+  // front rows narrower than the middle row so they never touch the screen edges.
+  const edge = 44 * s;
+  const midHalf = Math.max(24, Math.min(rx, w * 0.5 - edge));
+  const endHalf = Math.min(rx * Math.sqrt(1 - LANE_SPREAD * LANE_SPREAD), midHalf * 0.9);
+  return {
+    cx,
+    s,
+    horizon: h * 0.34,
+    floorTop: top,
+    floorBottom: bottom,
+    topHalf: endHalf,
+    botHalf: endHalf,
+    midHalf,
+    arc: 1,
+    laneTop: top,
+    laneBottom: bottom,
+    perspTop: 0.86,
+    perspBot: 1.11,
+  };
+}
+
+/** Half-width of the lane band at a fractional row (-1 = back lane, 1 = front lane). */
+export function laneHalfAt(g: ArenaGeom, q: number): number {
+  const end = g.topHalf + (g.botHalf - g.topHalf) * ((q + 1) * 0.5);
+  return end + (g.midHalf - end) * g.arc * Math.sqrt(Math.max(0, 1 - q * q));
+}
+
+/** Code-drawn fallback courtyard geometry, used when a region painting cannot load. */
 export function arenaGeom(w: number, h: number): ArenaGeom {
-  // The floor lines up with the sunken courtyard plaza in the painted arena art.
+  const s = unitScaleFor(arenaImageRect(w, h).scale);
+  const floorTop = h * 0.5;
+  // Leave room under the front row for its nameplates above the bottom HUD deck.
+  const floorBottom = Math.max(floorTop + 64, Math.min(h * 0.87, h - 124));
+  const topHalf = w * 0.33;
+  const botHalf = w * 0.452;
   return {
     cx: w / 2,
-    s: Math.max(0.82, Math.min(w / 400, 1.12)),
+    s,
     horizon: h * 0.34,
-    floorTop: h * 0.485,
-    floorBottom: h * 0.855,
-    topHalf: w * 0.33,
-    botHalf: w * 0.452,
+    floorTop,
+    floorBottom,
+    topHalf,
+    botHalf,
+    midHalf: (topHalf + botHalf) / 2,
+    arc: 0,
+    laneTop: floorTop + (floorBottom - floorTop) * 0.07,
+    laneBottom: floorTop + (floorBottom - floorTop) * 0.93,
+    perspTop: 0.86,
+    perspBot: 1.11,
   };
 }
 
