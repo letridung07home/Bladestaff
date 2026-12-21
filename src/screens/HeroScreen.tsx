@@ -1,17 +1,29 @@
-import { useState } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { Icon } from '../components/Icon';
 import { COMPANIONS, REGION_COMPANION } from '../game/companions';
 import {
   GEAR_SLOTS,
   GEAR_SLOT_INFO,
+  MAX_COOLDOWN_REDUCTION,
   MAX_ENHANCE,
   OFFHAND_UNLOCK,
+  PASSIVE_SLOT_UNLOCK,
   SLOT_UNLOCK,
   companionStats,
   enhanceCost,
   gearStatText,
   heroStats,
   itemPower,
+  normalizeCastOrder,
+  normalizePassives,
+  passiveTotals,
   salvageValue,
   slotPowerMul,
   slotXpToNext,
@@ -21,21 +33,28 @@ import {
   ELEMENT_INFO,
   HERO_BASIC,
   HERO_ULT,
+  PASSIVES,
+  PASSIVE_STATS,
+  PASSIVE_STAT_INFO,
   RARITY_COLOR,
   RARITY_NAME,
   RARITY_ORDER,
   SKILLS,
   SKILL_MAP,
+  formatPassiveStat,
+  getPassive,
+  passiveSummary,
   skillTypeLabel,
 } from '../game/skills';
 import { actions, useGame } from '../game/store';
 import { REGION_MAP } from '../game/world';
-import type { GearSlot, HeroClass, HeroTab, PlayerState } from '../game/types';
+import type { GearSlot, HeroClass, HeroTab, PassiveDef, PlayerState } from '../game/types';
 import { fmt, fmt1, pctWidth } from '../ui';
 
-const TABS: { id: HeroTab; label: string; icon: 'person' | 'sparkle' | 'shield' }[] = [
+const TABS: { id: HeroTab; label: string; icon: 'person' | 'sparkle' | 'star' | 'shield' }[] = [
   { id: 'overview', label: 'Overview', icon: 'person' },
   { id: 'skills', label: 'Skills', icon: 'sparkle' },
+  { id: 'passive', label: 'Passive', icon: 'star' },
   { id: 'gear', label: 'Gear', icon: 'shield' },
 ];
 
@@ -70,13 +89,14 @@ export function HeroScreen() {
       <div className="seg">
         {TABS.map((t) => (
           <button key={t.id} className={`seg-btn ${s.heroTab === t.id ? 'active' : ''}`} onClick={() => actions.setHeroTab(t.id)}>
-            <Icon name={t.icon} size={15} /> {t.label}
+            <Icon name={t.icon} size={14} /> {t.label}
           </button>
         ))}
       </div>
 
       {s.heroTab === 'overview' && <Overview />}
       {s.heroTab === 'skills' && <SkillsTab />}
+      {s.heroTab === 'passive' && <PassiveTab />}
       {s.heroTab === 'gear' && <GearTab />}
     </div>
   );
@@ -175,6 +195,9 @@ function Overview() {
         <div className="stat-bonus-row">
           <span><Icon name="compass" size={12} /> Exploration +{Math.round(st.exploreBonus * 100)}%</span>
           <span><Icon name="statue" size={12} /> Statues +{Math.round(st.statueBonus * 100)}%</span>
+          {st.cooldownPct > 0 && (
+            <span><Icon name="clock" size={12} /> Cooldowns -{(st.cooldownPct * 100).toFixed(1)}%</span>
+          )}
           <span><Icon name="crown" size={12} /> Party passives</span>
         </div>
       </section>
@@ -248,6 +271,40 @@ function Overview() {
 // Skills
 // ---------------------------------------------------------------------------
 
+function PickerFrame({
+  kicker,
+  title,
+  note,
+  onClose,
+  children,
+}: {
+  kicker: string;
+  title: string;
+  note: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head">
+          <div>
+            <div className="kicker">{kicker}</div>
+            <h3>{title}</h3>
+          </div>
+          <button className="icon-btn round" onClick={onClose} aria-label="Close">
+            <Icon name="close" size={17} />
+          </button>
+        </div>
+        <p className="sheet-note">
+          <Icon name="info" size={12} /> {note}
+        </p>
+        <div className="sheet-list">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 function SkillPicker({ slotIdx, onClose }: { slotIdx: number; onClose: () => void }) {
   const s = useGame();
   const p = s.player!;
@@ -256,21 +313,12 @@ function SkillPicker({ slotIdx, onClose }: { slotIdx: number; onClose: () => voi
   const owned = ownedSkills(p);
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-head">
-          <div>
-            <div className="kicker">Skill Slot {slotIdx + 1} · Lv {slot.level}</div>
-            <h3>Choose a Skill</h3>
-          </div>
-          <button className="icon-btn round" onClick={onClose} aria-label="Close">
-            <Icon name="close" size={17} />
-          </button>
-        </div>
-        <p className="sheet-note">
-          <Icon name="info" size={12} /> Slot power ×{mul.toFixed(2)}. A new skill inherits this slot's level.
-        </p>
-        <div className="sheet-list">
+    <PickerFrame
+      kicker={`Skill Slot ${slotIdx + 1} · Lv ${slot.level}`}
+      title="Choose a Skill"
+      note={<>Slot power ×{mul.toFixed(2)}. A new skill inherits this slot's level.</>}
+      onClose={onClose}
+    >
           {slot.skillId && (
             <button
               className="skill-opt unequip"
@@ -312,9 +360,170 @@ function SkillPicker({ slotIdx, onClose }: { slotIdx: number; onClose: () => voi
               </button>
             );
           })}
-        </div>
+    </PickerFrame>
+  );
+}
+
+function moveOrder(order: number[], from: number, to: number): number[] {
+  const next = [...order];
+  const [item] = next.splice(from, 1);
+  next.splice(Math.max(0, Math.min(next.length, to)), 0, item);
+  return next;
+}
+
+interface CastDrag {
+  from: number;
+  over: number;
+  startY: number;
+  moved: boolean;
+}
+
+function CastOrderCard({ p, onPickSlot }: { p: PlayerState; onPickSlot: (slotIdx: number) => void }) {
+  const st = heroStats(p);
+  const order = normalizeCastOrder(p.castOrder);
+  const [drag, setDrag] = useState<CastDrag | null>(null);
+  const dragRef = useRef<CastDrag | null>(null);
+  dragRef.current = drag;
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const preview = drag && drag.moved ? moveOrder(order, drag.from, drag.over) : order;
+  const dragging = drag !== null;
+
+  const findOver = (clientY: number, shown: number[]): number => {
+    let bestPos = 0;
+    let bestDist = Infinity;
+    shown.forEach((slotIdx, pos) => {
+      const el = rowRefs.current[slotIdx];
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const dist = Math.abs(clientY - (rect.top + rect.height / 2));
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestPos = pos;
+      }
+    });
+    return bestPos;
+  };
+
+  // The drag session listens on window: rows move in the DOM while dragging, so
+  // row-level pointer capture drops events as soon as the order changes.
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const moved = d.moved || Math.abs(e.clientY - d.startY) > 5;
+      const shown = d.moved ? moveOrder(orderRef.current, d.from, d.over) : orderRef.current;
+      const over = moved ? findOver(e.clientY, shown) : d.over;
+      if (moved !== d.moved || over !== d.over) setDrag({ ...d, moved, over });
+    };
+    const onEnd = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      dragRef.current = null;
+      setDrag(null);
+      const committed = e.type === 'pointerup';
+      if (!d.moved) {
+        if (committed) {
+          const slotIdx = orderRef.current[d.from];
+          if (p.level >= SLOT_UNLOCK[slotIdx]) onPickSlot(slotIdx);
+        }
+        return;
+      }
+      if (committed && d.over !== d.from) actions.setCastOrder(moveOrder(orderRef.current, d.from, d.over));
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+  }, [dragging, p.level, onPickSlot]);
+
+  const onPointerDown = (pos: number) => (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    dragRef.current = { from: pos, over: pos, startY: e.clientY, moved: false };
+    setDrag(dragRef.current);
+  };
+
+  const onKeyDown = (pos: number) => (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowUp' && pos > 0) {
+      e.preventDefault();
+      actions.setCastOrder(moveOrder(order, pos, pos - 1));
+    } else if (e.key === 'ArrowDown' && pos < order.length - 1) {
+      e.preventDefault();
+      actions.setCastOrder(moveOrder(order, pos, pos + 1));
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const slotIdx = order[pos];
+      if (p.level >= SLOT_UNLOCK[slotIdx]) onPickSlot(slotIdx);
+    }
+  };
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>Cast Order</h3>
+        <span className="muted small">Drag to reorder · auto-cast 1 → 4</span>
       </div>
-    </div>
+      <div className="cast-list">
+        {preview.map((slotIdx, pos) => {
+          const slot = p.loadout[slotIdx];
+          const unlocked = p.level >= SLOT_UNLOCK[slotIdx];
+          const def = unlocked && slot?.skillId ? SKILL_MAP[slot.skillId] : null;
+          const isDragging = !!drag && drag.moved && order[drag.from] === slotIdx;
+          const el = def ? ELEMENT_INFO[def.element] : null;
+          return (
+            <div
+              key={slotIdx}
+              ref={(node) => {
+                rowRefs.current[slotIdx] = node;
+              }}
+              className={`cast-row ${def ? 'filled' : ''} ${unlocked ? '' : 'locked'} ${isDragging ? 'dragging' : ''}`}
+              style={{
+                ['--rc' as string]: def ? RARITY_COLOR[def.rarity] : '#c9b28b',
+                ['--ec' as string]: el ? el.color : '#8f97bd',
+              }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Cast position ${pos + 1}: ${!unlocked ? `slot ${slotIdx + 1} locked` : def ? def.name : 'empty'}. Arrow up or down moves it.`}
+              onPointerDown={onPointerDown(pos)}
+              onKeyDown={onKeyDown(pos)}
+            >
+              <span className="cast-no">{pos + 1}</span>
+              <span className="cast-ico">
+                <Icon name={!unlocked ? 'lock' : def ? def.icon : 'sparkle'} size={17} />
+              </span>
+              <span className="cast-body">
+                <b>
+                  {!unlocked
+                    ? `Slot ${slotIdx + 1} · Unlocks Lv ${SLOT_UNLOCK[slotIdx]}`
+                    : def
+                      ? def.name
+                      : `Slot ${slotIdx + 1} · Empty`}
+                </b>
+                <span>
+                  {def
+                    ? `Slot ${slotIdx + 1} · Lv ${slot.level} · CD ${(def.cooldown * (1 - st.cooldownPct)).toFixed(1)}s`
+                    : unlocked
+                      ? 'Tap to equip a skill'
+                      : `Opens at hero Lv ${SLOT_UNLOCK[slotIdx]}`}
+                </span>
+              </span>
+              <span className="cast-grip" aria-hidden="true">
+                <i /><i /><i /><i /><i /><i />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="sheet-note">
+        <Icon name="info" size={12} /> Auto-battle casts ready skills from 1 to 4, then starts again at 1. Skills on cooldown are skipped. Tap a skill to change it.
+      </p>
+    </section>
   );
 }
 
@@ -325,9 +534,12 @@ function SkillsTab() {
   const owned = ownedSkills(p);
   const basic = HERO_BASIC[p.cls];
   const ult = HERO_ULT[p.cls];
+  const castOrder = normalizeCastOrder(p.castOrder);
 
   return (
     <>
+      <CastOrderCard p={p} onPickSlot={setPickSlot} />
+
       <section className="card">
         <div className="card-head">
           <h3>Skill Loadout</h3>
@@ -356,7 +568,11 @@ function SkillsTab() {
                   <Icon name={unlocked ? (def ? def.icon : 'sparkle') : 'lock'} size={22} />
                 </span>
                 <span className="slot-name">{!unlocked ? `Unlocks Lv ${SLOT_UNLOCK[i]}` : def ? def.name : 'Empty'}</span>
-                {unlocked && <span className="slot-lv">Lv {slot.level}</span>}
+                {unlocked && (
+                  <span className="slot-lv">
+                    Lv {slot.level} · Cast #{castOrder.indexOf(i) + 1}
+                  </span>
+                )}
                 {unlocked && def && (
                   <span className="slot-xp">
                     <i style={{ width: pctWidth(slot.xp, need) }} />
@@ -426,6 +642,208 @@ function SkillsTab() {
       </section>
 
       {pickSlot !== null && <SkillPicker slotIdx={pickSlot} onClose={() => setPickSlot(null)} />}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Passive
+// ---------------------------------------------------------------------------
+
+function equippedPassiveIds(p: PlayerState): (string | null)[] {
+  return normalizePassives(p.passives, p.level);
+}
+
+function PassivePicker({ slotIdx, onClose }: { slotIdx: number; onClose: () => void }) {
+  const s = useGame();
+  const p = s.player!;
+  const slots = equippedPassiveIds(p);
+
+  return (
+    <PickerFrame
+      kicker={`Passive Slot ${slotIdx + 1}`}
+      title="Choose a Passive"
+      note={
+        <>
+          Bonuses scale with your hero level (Lv {p.level}). A passive can sit in one slot only.
+        </>
+      }
+      onClose={onClose}
+    >
+          {slots[slotIdx] && (
+            <button
+              className="skill-opt unequip"
+              onClick={() => {
+                actions.equipPassive(slotIdx, null);
+                onClose();
+              }}
+            >
+              <Icon name="close" size={14} /> Unequip this slot
+            </button>
+          )}
+          {PASSIVES.map((def) => {
+            const el = ELEMENT_INFO[def.element];
+            const eqSlot = slots.indexOf(def.id);
+            const here = eqSlot === slotIdx;
+            return (
+              <button
+                key={def.id}
+                className={`skill-opt ${here ? 'equipped' : ''}`}
+                style={{ ['--rc' as string]: RARITY_COLOR[def.rarity], ['--ec' as string]: el.color }}
+                onClick={() => {
+                  actions.equipPassive(slotIdx, def.id);
+                  onClose();
+                }}
+              >
+                <span className="skill-opt-ico">
+                  <Icon name={def.icon} size={19} />
+                </span>
+                <span className="skill-opt-body">
+                  <span className="skill-opt-name">
+                    {def.name} <em style={{ color: RARITY_COLOR[def.rarity] }}>{RARITY_NAME[def.rarity]}</em>
+                    {here && <span className="badge badge-gold">Equipped</span>}
+                    {eqSlot >= 0 && !here && <span className="badge">Moves from Slot {eqSlot + 1}</span>}
+                  </span>
+                  <span className="skill-opt-meta">
+                    <i>{passiveSummary(def, p.level)}</i> · <i style={{ color: el.color }}>{el.name}</i>
+                  </span>
+                  <span className="skill-opt-desc">{def.desc}</span>
+                </span>
+              </button>
+            );
+          })}
+    </PickerFrame>
+  );
+}
+
+function PassiveTab() {
+  const s = useGame();
+  const p = s.player!;
+  const [pickSlot, setPickSlot] = useState<number | null>(null);
+  const slots = equippedPassiveIds(p);
+  const totals = passiveTotals(p);
+  const activeStats = PASSIVE_STATS.filter((stat) => totals[stat] > 0);
+  const unlockedCount = PASSIVE_SLOT_UNLOCK.filter((lv) => p.level >= lv).length;
+
+  const quickEquip = (def: PassiveDef) => {
+    const at = slots.indexOf(def.id);
+    if (at >= 0) {
+      actions.equipPassive(at, null);
+      return;
+    }
+    const empty = PASSIVE_SLOT_UNLOCK.findIndex((lv, i) => p.level >= lv && !slots[i]);
+    if (empty < 0) {
+      actions.addToast(
+        unlockedCount >= PASSIVE_SLOT_UNLOCK.length
+          ? 'All passive slots are full. Tap a slot to swap.'
+          : 'No empty passive slot yet. Unlock the next one by leveling up.',
+        'info',
+        'red',
+      );
+      return;
+    }
+    actions.equipPassive(empty, def.id);
+  };
+
+  return (
+    <>
+      <section className="card">
+        <div className="card-head">
+          <h3>Passive Slots</h3>
+          <span className="muted small">{unlockedCount}/4 unlocked · tap a slot to change</span>
+        </div>
+        <div className="loadout-grid">
+          {PASSIVE_SLOT_UNLOCK.map((unlockLv, i) => {
+            const unlocked = p.level >= unlockLv;
+            const def = getPassive(slots[i]);
+            const el = def ? ELEMENT_INFO[def.element] : null;
+            return (
+              <button
+                key={i}
+                className={`slot-card passive-slot ${unlocked ? '' : 'locked'} ${def ? 'filled' : ''}`}
+                style={{
+                  ['--rc' as string]: def ? RARITY_COLOR[def.rarity] : '#c9b28b',
+                  ['--ec' as string]: el ? el.color : '#8f97bd',
+                }}
+                onClick={() => {
+                  if (unlocked) setPickSlot(i);
+                }}
+              >
+                <span className="slot-no">Passive {i + 1}</span>
+                {unlocked && def && <span className="slot-rarity">{RARITY_NAME[def.rarity]}</span>}
+                <span className="slot-ico">
+                  <Icon name={!unlocked ? 'lock' : def ? def.icon : 'star'} size={22} />
+                </span>
+                <span className="slot-name">{!unlocked ? `Unlocks Lv ${unlockLv}` : def ? def.name : 'Empty'}</span>
+                {def ? (
+                  <span className="slot-bonus">{passiveSummary(def, p.level)}</span>
+                ) : unlocked ? (
+                  <span className="slot-lv muted">Tap to equip</span>
+                ) : (
+                  <span className="slot-lv muted">Opens at Lv {unlockLv}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="passive-total">
+          {activeStats.length === 0 ? (
+            <span className="muted">No passive bonuses yet. Equip a passive to raise your stats.</span>
+          ) : (
+            activeStats.map((stat) => (
+              <span key={stat}>
+                <Icon name={PASSIVE_STAT_INFO[stat].icon} size={12} />{' '}
+                {formatPassiveStat(stat, stat === 'cooldown' ? Math.min(MAX_COOLDOWN_REDUCTION, totals[stat]) : totals[stat])}
+              </span>
+            ))
+          )}
+        </div>
+        <p className="sheet-note">
+          <Icon name="info" size={12} /> Passive slots unlock at Lv {PASSIVE_SLOT_UNLOCK.join(', ')}. Passives add their stats to your Hero stats and work in every battle. Values grow with your hero level.
+        </p>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>Passive Collection</h3>
+          <span className="muted small">{PASSIVES.length} passives</span>
+        </div>
+        <div className="collection passive-collection">
+          {PASSIVES.map((def) => {
+            const el = ELEMENT_INFO[def.element];
+            const eqSlot = slots.indexOf(def.id);
+            return (
+              <div
+                key={def.id}
+                className="coll-row"
+                style={{ ['--rc' as string]: RARITY_COLOR[def.rarity], ['--ec' as string]: el.color }}
+              >
+                <span className="coll-ico">
+                  <Icon name={def.icon} size={18} />
+                </span>
+                <div className="coll-body">
+                  <div className="coll-name">
+                    {def.name} <em style={{ color: RARITY_COLOR[def.rarity] }}>{RARITY_NAME[def.rarity]}</em>
+                    {eqSlot >= 0 && <span className="badge">Passive Slot {eqSlot + 1}</span>}
+                  </div>
+                  <div className="coll-meta">
+                    <b>{passiveSummary(def, p.level)}</b> · <i style={{ color: el.color }}>{el.name}</i>
+                  </div>
+                  <div className="coll-desc">{def.desc}</div>
+                </div>
+                <button
+                  className={`btn btn-sm ${eqSlot >= 0 ? 'btn-ghost active' : 'btn-primary'}`}
+                  onClick={() => quickEquip(def)}
+                >
+                  {eqSlot >= 0 ? 'Remove' : 'Equip'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {pickSlot !== null && <PassivePicker slotIdx={pickSlot} onClose={() => setPickSlot(null)} />}
     </>
   );
 }

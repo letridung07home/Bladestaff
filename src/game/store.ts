@@ -10,6 +10,7 @@ import {
   MAX_PARTY,
   MERCHANT_AWAY_MS,
   OFFHAND_UNLOCK,
+  PASSIVE_SLOT_UNLOCK,
   SPAWN_RESPAWN_MS,
   SLOT_UNLOCK,
   calculateRewards,
@@ -21,16 +22,19 @@ import {
   grantXp,
   idlePending,
   loadSave,
+  normalizeCastOrder,
+  normalizePassives,
   pullGacha,
   revealAround,
   rollDropRarity,
   rollMerchant,
   createGear,
   salvageValue,
+  unlockedPassiveSlotCount,
   unlockedSlotCount,
   writeSave,
 } from './engine';
-import { SKILL_MAP } from './skills';
+import { SKILL_MAP, getPassive } from './skills';
 import { REGION_MAP, REGION_ORDER } from './world';
 import { fmt } from '../ui';
 import type {
@@ -204,6 +208,9 @@ function levelUpToasts(fromLevel: number, toLevel: number): Toast[] {
   const ts = [mkToast(`Level up! You reached Lv ${toLevel}`, 'arrowUp', 'gold', 3600)];
   if (unlockedSlotCount(toLevel) > unlockedSlotCount(fromLevel)) {
     ts.push(mkToast('New skill slot unlocked! Open Hero → Skills.', 'sparkle', 'violet', 4200));
+  }
+  if (unlockedPassiveSlotCount(toLevel) > unlockedPassiveSlotCount(fromLevel)) {
+    ts.push(mkToast('New passive slot unlocked! Open Hero → Passive.', 'star', 'violet', 4200));
   }
   if (fromLevel < OFFHAND_UNLOCK && toLevel >= OFFHAND_UNLOCK) {
     ts.push(mkToast('Off-hand gear slot unlocked!', 'offhand', 'violet', 4200));
@@ -626,6 +633,48 @@ export const actions = {
           'gold',
         ),
       ]),
+    });
+  },
+
+  /** Sets the auto-cast queue. Takes loadout slot indices; invalid input is cleaned to a full 1-2-3-4 order. */
+  setCastOrder(order: number[]) {
+    const p = state.player;
+    if (!p) return;
+    const next = normalizeCastOrder(order);
+    const cur = normalizeCastOrder(p.castOrder);
+    if (next.every((v, i) => v === cur[i])) return;
+    const draft = structuredClone(p);
+    draft.castOrder = next;
+    commit(draft);
+  },
+
+  /** Equips or clears one passive slot. A passive already in another slot moves to the new slot. */
+  equipPassive(slotIdx: number, passiveId: string | null) {
+    const p = state.player;
+    if (!p) return;
+    if (slotIdx < 0 || slotIdx >= PASSIVE_SLOT_UNLOCK.length) return;
+    if (p.level < PASSIVE_SLOT_UNLOCK[slotIdx]) {
+      addToast(`Passive slot unlocks at Lv ${PASSIVE_SLOT_UNLOCK[slotIdx]}.`, 'lock', 'red');
+      return;
+    }
+    const def = passiveId ? getPassive(passiveId) : null;
+    if (passiveId && !def) return;
+    const draft = structuredClone(p);
+    const passives = normalizePassives(draft.passives, draft.level);
+    if (def) {
+      const prev = passives.indexOf(def.id);
+      if (prev === slotIdx) return;
+      if (prev >= 0) passives[prev] = null;
+      passives[slotIdx] = def.id;
+    } else {
+      if (!passives[slotIdx]) return;
+      passives[slotIdx] = null;
+    }
+    draft.passives = passives;
+    commit(draft, {
+      toasts: def
+        ? withToasts(state.toasts, [mkToast(`${def.name} equipped (Passive Slot ${slotIdx + 1})`, def.icon, 'violet')])
+        : state.toasts,
     });
   },
 

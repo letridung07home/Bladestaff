@@ -1,6 +1,6 @@
 import type { IconName } from '../components/Icon';
 import { COMPANION_MAP } from './companions';
-import { SLOT_UNLOCK, companionStats, heroStats, slotPowerMul } from './engine';
+import { MAX_COOLDOWN_REDUCTION, SLOT_UNLOCK, companionStats, heroStats, normalizeCastOrder, slotPowerMul } from './engine';
 import { ELEMENT_INFO, HERO_BASIC, HERO_ULT, SKILL_MAP, elementMultiplier } from './skills';
 import type {
   BattleRewards,
@@ -42,6 +42,8 @@ export interface BattleUnit {
   def: number;
   spd: number;
   crit: number;
+  /** Fraction of skill cooldown removed by passives (hero only). */
+  cdr: number;
   range: number;
   moveTimer: number;
   attackTimer: number;
@@ -113,6 +115,10 @@ export interface BattleState {
   rewarded: boolean;
   dealt: number;
   taken: number;
+  /** Loadout slot indices in the player's cast order (the auto-cast queue). */
+  castOrder: number[];
+  /** Next queue position for auto-cast. */
+  castCursor: number;
   ultMeta: { name: string; icon: IconName; desc: string; element: Element; power: number };
   slotMeta: SlotMeta[];
 }
@@ -222,6 +228,7 @@ export function createBattle(
     def: stats.def,
     spd: stats.spd,
     crit: stats.crit,
+    cdr: stats.cooldownPct,
     range: basic.range,
     moveTimer: 0.2,
     attackTimer: 0.55,
@@ -282,6 +289,7 @@ export function createBattle(
       def: cs.def,
       spd: cs.spd,
       crit: cs.crit,
+      cdr: 0,
       range: cs.range,
       moveTimer: 0.35,
       attackTimer: 0.75,
@@ -346,6 +354,7 @@ export function createBattle(
         def,
         spd: mob.spd,
         crit,
+        cdr: 0,
         range: mob.range,
         moveTimer: 0.45 + eSeq * 0.06,
         attackTimer: 0.8 + Math.random() * 0.5,
@@ -425,6 +434,8 @@ export function createBattle(
     rewarded: false,
     dealt: 0,
     taken: 0,
+    castOrder: normalizeCastOrder(player.castOrder),
+    castCursor: 0,
     ultMeta: { name: ult.name, icon: ult.icon, desc: ult.desc, element: ult.element, power: ult.power },
     slotMeta: buildSlotMeta(player),
   };
@@ -694,11 +705,36 @@ function basicAndMove(s: BattleState, u: BattleUnit) {
 // Hero skills
 // ---------------------------------------------------------------------------
 
+/** Auto-cast heals only when an ally is under this HP share, and skips a shield while it is still above this share of max HP. */
+const AUTO_HEAL_BELOW = 0.8;
+const AUTO_SHIELD_KEEP = 0.35;
+
+/**
+ * Auto-cast preconditions of heroCastSkill without side effects. The auto queue
+ * skips a ready skill when it cannot do anything now (no foe in reach, no ally
+ * to heal, or a shield/buff that is already up).
+ */
+function autoCastReady(s: BattleState, hero: BattleUnit, idx: number): boolean {
+  const sk = hero.slotSkills[idx];
+  if (!sk) return false;
+  const def = sk.def;
+  if (def.type === 'heal') {
+    if (def.targeting === 'all') return livingAllies(s, hero).some((a) => a.hp < a.maxHp);
+    return !!lowestAlly(s, hero, AUTO_HEAL_BELOW);
+  }
+  if (def.type === 'shield') return hero.shield <= hero.maxHp * AUTO_SHIELD_KEEP;
+  if (def.type === 'buff') return hero.buffAtk <= 0;
+  if (livingFoes(s, hero).length === 0) return false;
+  if (def.targeting === 'all') return true;
+  return !!bestFoeInRange(s, hero, def.range, def.element);
+}
+
 export function heroCastSkill(s: BattleState, hero: BattleUnit, idx: number, manual: boolean): boolean {
   if (!hero.alive || s.status !== 'fighting') return false;
   const sk = hero.slotSkills[idx];
   if (!sk) return false;
   if (hero.slotCds[idx] > 0) return false;
+  if (!manual && !autoCastReady(s, hero, idx)) return false;
   const { def, level } = sk;
   const power = def.power * slotPowerMul(level);
   const enemies = livingFoes(s, hero);
@@ -714,14 +750,14 @@ export function heroCastSkill(s: BattleState, hero: BattleUnit, idx: number, man
       addBurstFx(s, hero.x, hero.y, '#7dffb2', true);
       cast = true;
     } else {
-      const t = lowestAlly(s, hero, manual ? 0.999 : 0.8);
+      const t = lowestAlly(s, hero, manual ? 0.999 : AUTO_HEAL_BELOW);
       if (!t) return false;
       healUnit(s, t, hero.atk * power * 2.2);
       addBurstFx(s, t.x, t.y, '#7dffb2', false);
       cast = true;
     }
   } else if (def.type === 'shield') {
-    if (!manual && hero.shield > hero.maxHp * 0.35) return false;
+    if (!manual && hero.shield > hero.maxHp * AUTO_SHIELD_KEEP) return false;
     shieldUnit(s, hero, hero.atk * power * 2.0);
     addBurstFx(s, hero.x, hero.y, '#8fd3ff', false);
     cast = true;
@@ -788,7 +824,8 @@ export function heroCastSkill(s: BattleState, hero: BattleUnit, idx: number, man
   }
 
   if (!cast) return false;
-  hero.slotCds[idx] = def.cooldown;
+  const cdr = Math.max(0, Math.min(MAX_COOLDOWN_REDUCTION, hero.cdr || 0));
+  hero.slotCds[idx] = def.cooldown * (1 - cdr);
   hero.ult = Math.min(100, hero.ult + 5);
   hero.castFlash = 0.45;
   addCastFx(s, hero, def.name, def.icon, def.element);
@@ -971,13 +1008,45 @@ function enemyCastSkill(s: BattleState, u: BattleUnit, idx: number): boolean {
 // Turn processing
 // ---------------------------------------------------------------------------
 
+/**
+ * Slot index of the skill the auto-cast queue will try next, without changing
+ * battle state. Returns -1 when auto-skills are off, the battle is not running,
+ * the hero is down, or no queued skill can cast now. The battle skill bar uses
+ * this to mark the next skill in the queue.
+ */
+export function nextAutoCastSlot(s: BattleState): number {
+  if (!s.autoSkills || s.status !== 'fighting') return -1;
+  const hero = s.units.find((u) => u.hero);
+  if (!hero || !hero.alive || hero.stun > 0) return -1;
+  const queue = normalizeCastOrder(s.castOrder);
+  const n = queue.length;
+  const start = (((s.castCursor | 0) % n) + n) % n;
+  for (let step = 0; step < n; step++) {
+    const idx = queue[(start + step) % n];
+    if (!hero.slotSkills[idx] || hero.slotCds[idx] > 0) continue;
+    if (autoCastReady(s, hero, idx)) return idx;
+  }
+  return -1;
+}
+
+/**
+ * Auto-cast one skill per step. nextAutoCastSlot picks the first skill in queue
+ * order that can fire, skipping empty, cooling and unusable slots. After a cast
+ * the queue moves past it, so ready skills follow the player's order and not
+ * the order their cooldowns end.
+ */
+function autoCastHeroSkill(s: BattleState, u: BattleUnit): boolean {
+  const idx = nextAutoCastSlot(s);
+  if (idx < 0 || !heroCastSkill(s, u, idx, false)) return false;
+  const queue = normalizeCastOrder(s.castOrder);
+  s.castCursor = (queue.indexOf(idx) + 1) % queue.length;
+  return true;
+}
+
 function actAlly(s: BattleState, u: BattleUnit) {
   if (u.hero) {
     if (s.autoSkills) {
-      for (let i = 0; i < 4; i++) {
-        if (!u.alive) return;
-        if (u.slotSkills[i] && u.slotCds[i] <= 0) heroCastSkill(s, u, i, false);
-      }
+      autoCastHeroSkill(s, u);
       if (u.alive && u.ult >= 100) heroCastUlt(s, u);
     }
     if (u.alive) basicAndMove(s, u);
