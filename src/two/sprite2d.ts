@@ -1,8 +1,8 @@
 import type { HeroClass } from '../game/types';
-import { clamp, ell, paint } from './draw';
+import { clamp, drawBossAura, drawCrown, ell, paint } from './draw';
 import { drawHumanoid, type HumanoidState } from './hero2d';
-import { companionLook, HERO_LOOKS, type Look } from './looks';
-import { drawMobArt } from './mobs2d';
+import { COMPANION_IDS, companionLook, HERO_LOOKS, type Look } from './looks';
+import { drawMobArt, paintedMobInfo } from './mobs2d';
 
 export type SpriteSpec =
   | { kind: 'hero'; cls: HeroClass }
@@ -29,72 +29,120 @@ export interface SpriteDrawOpts {
 }
 
 // ---------------------------------------------------------------------------
-// Painted hero sprites
+// Painted sprite cache (heroes, companions and mobs)
 // ---------------------------------------------------------------------------
 
-const HERO_SPRITE_POSES = ['idle-1', 'idle-2', 'walk-1', 'walk-2', 'attack', 'cast', 'hit', 'down', 'victory'] as const;
-type HeroSpritePose = (typeof HERO_SPRITE_POSES)[number];
+const HERO_POSES = ['idle-1', 'idle-2', 'walk-1', 'walk-2', 'attack', 'cast', 'hit', 'down', 'victory'] as const;
+
+const ACTOR_POSES = ['idle', 'walk', 'attack', 'hit', 'down'] as const;
 
 /** Canvas height of a painted sprite relative to `size`, and feet line as a fraction of the canvas. */
 const PAINTED_HEIGHT = 1.18;
 const PAINTED_FEET = 0.953;
 
-const paintedHeroSprites = new Map<string, HTMLImageElement>();
-const paintedHeroBroken = new Set<string>();
-const paintedHeroPreloaded = new Set<HeroClass>();
+const paintedImages = new Map<string, HTMLImageElement>();
+const paintedBroken = new Set<string>();
+const paintedPreloaded = new Set<string>();
+const paintedTints = new Map<string, CanvasImageSource>();
 
-function paintedHeroSprite(cls: HeroClass, pose: HeroSpritePose): HTMLImageElement | null {
+/** Load `/art/sprites/<file>.webp` once. Returns null while it loads or when it failed, so callers fall back to code art. */
+function paintedImage(file: string): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
-  const key = `${cls}/${pose}`;
-  if (paintedHeroBroken.has(key)) return null;
-  let img = paintedHeroSprites.get(key);
+  if (paintedBroken.has(file)) return null;
+  let img = paintedImages.get(file);
   if (!img) {
     img = new Image();
     img.decoding = 'async';
-    img.onerror = () => paintedHeroBroken.add(key);
-    img.src = `/art/sprites/hero-${cls}-${pose}.webp`;
-    paintedHeroSprites.set(key, img);
+    img.onerror = () => paintedBroken.add(file);
+    img.src = `/art/sprites/${file}.webp`;
+    paintedImages.set(file, img);
   }
-  // While an image is still loading, or if it failed, drawSprite falls back to hero2d.
   if (!img.complete || img.naturalWidth === 0) return null;
   return img;
 }
 
-/** Fetch the active hero class once so its painted poses are ready before the first action. */
-function preloadPaintedHero(cls: HeroClass): void {
-  if (paintedHeroPreloaded.has(cls)) return;
-  paintedHeroPreloaded.add(cls);
-  for (const pose of HERO_SPRITE_POSES) paintedHeroSprite(cls, pose);
+/** Fetch every pose of one painted sprite set once, so actions never wait on the network. */
+function preloadPainted(key: string, poses: readonly string[]): void {
+  if (paintedPreloaded.has(key)) return;
+  paintedPreloaded.add(key);
+  for (const pose of poses) paintedImage(`${key}-${pose}`);
 }
 
 /** Shared breathing / stride oscillators so pose choice and bounced motion stay in sync. */
-function paintedHeroIdleWave(t: number, seed: number): number {
+function paintedIdleWave(t: number, seed: number): number {
   return Math.sin(t * 2.2 + seed);
 }
 
-function paintedHeroWalkWave(t: number, seed: number): number {
+function paintedWalkWave(t: number, seed: number): number {
   return Math.sin(t * 12 + seed * 3);
 }
 
-function paintedHeroPose(action: SpriteAction, walk: number, t: number, seed: number): HeroSpritePose {
+/**
+ * Map a game action to a painted pose suffix. Heroes have a full set: two idle and two walk
+ * frames that alternate on the shared wave, plus cast and victory poses. Companions and mobs
+ * reuse one idle, walk, attack, hit and down pose.
+ */
+function poseFor(action: SpriteAction, walk: number, t: number, seed: number, fullSet: boolean): string {
   if (action === 'death') return 'down';
   if (action === 'idle') {
-    if (walk > 0.08) return paintedHeroWalkWave(t, seed) >= 0 ? 'walk-1' : 'walk-2';
-    return paintedHeroIdleWave(t, seed) >= 0 ? 'idle-2' : 'idle-1';
+    if (fullSet) {
+      if (walk > 0.08) return paintedWalkWave(t, seed) >= 0 ? 'walk-1' : 'walk-2';
+      return paintedIdleWave(t, seed) >= 0 ? 'idle-2' : 'idle-1';
+    }
+    return walk > 0.08 ? 'walk' : 'idle';
   }
-  return action;
+  if (fullSet) return action;
+  if (action === 'attack' || action === 'cast') return 'attack';
+  if (action === 'hit') return 'hit';
+  return 'idle';
 }
 
-function drawPaintedHero(
+/** Sprite file prefix for a companion or mob spec, or null when only code art exists. */
+function actorSetFor(spec: SpriteSpec): string | null {
+  if (spec.kind === 'companion') return COMPANION_IDS.includes(spec.id) ? `comp-${spec.id}` : null;
+  if (spec.kind === 'mob') return paintedMobInfo(spec.icon) !== null ? `mob-${spec.icon}` : null;
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Painted actor drawing
+// ---------------------------------------------------------------------------
+
+interface PaintedLook {
+  /** Contact shadow half-width in sprite units. */
+  shadow: number;
+  /** Boss aura color as "r,g,b", drawn behind the sprite. */
+  aura?: string;
+  /** Boss crown anchor [x, y] in 256 px sprite space and crown scale, drawn on top. */
+  crown?: [number, number, number];
+  /** Cast glow color as "r,g,b" for staff wielders. */
+  glowRgb?: string;
+}
+
+/** Soft cast glow at the staff orb position, shared by painted and code-drawn sprites. */
+function drawOrbGlow(ctx: CanvasRenderingContext2D, rgb: string, glow: number): void {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(0.24, -0.6, 0.02, 0.24, -0.6, 0.4);
+  g.addColorStop(0, `rgba(${rgb},${0.55 * clamp(glow)})`);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0.24, -0.6, 0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPaintedActor(
   ctx: CanvasRenderingContext2D,
-  cls: HeroClass,
-  img: HTMLImageElement,
+  source: CanvasImageSource,
   opts: SpriteDrawOpts,
   action: SpriteAction,
   at: number,
   walk: number,
   alpha: number,
   seed: number,
+  look: PaintedLook,
 ): void {
   const { x, y, size, t } = opts;
   const dir = opts.flip ? -1 : 1;
@@ -106,8 +154,15 @@ function drawPaintedHero(
   if (opts.shadow !== false) {
     ctx.save();
     ctx.scale(size, size);
-    ell(ctx, 0.02 * dir, 0.025, cls === 'staff' ? 0.255 : 0.265, 0.082);
+    ell(ctx, 0.02 * dir, 0.025, look.shadow, look.shadow * 0.32);
     paint(ctx, 'rgba(22, 32, 66, 0.22)', 0);
+    ctx.restore();
+  }
+  // Boss auras stay in code so every painted boss gets the same live glow.
+  if (look.aura) {
+    ctx.save();
+    ctx.scale(size, size);
+    drawBossAura(ctx, t, seed, look.aura);
     ctx.restore();
   }
 
@@ -136,13 +191,13 @@ function drawPaintedHero(
     hop = -Math.abs(Math.sin(t * 5 + seed)) * 0.055;
     lean = Math.sin(t * 5 + seed) * 0.022;
   } else if (action === 'death') {
-    fade = 1 - 0.18 * clamp(at);
-    hop = -0.045 * (1 - Math.min(1, at / 0.25));
+    fade = 1 - 0.2 * clamp(at);
+    hop = -0.03 * (1 - Math.min(1, at / 0.25));
   } else if (walk > 0.05) {
-    hop = -Math.abs(paintedHeroWalkWave(t, seed)) * 0.028 * walk;
-    lean = 0.012 * walk;
+    hop = -Math.abs(paintedWalkWave(t, seed)) * 0.029 * walk;
+    lean = 0.013 * walk;
   } else {
-    hop = paintedHeroIdleWave(t, seed) * 0.008;
+    hop = paintedIdleWave(t, seed) * 0.009;
   }
 
   ctx.translate(slide * dir * size, hop * size);
@@ -153,8 +208,127 @@ function drawPaintedHero(
   }
   if (fade < 1) ctx.globalAlpha *= fade;
   ctx.scale(dir * size * pulse, size * pulse);
-  ctx.drawImage(img, -PAINTED_HEIGHT / 2, -PAINTED_FEET * PAINTED_HEIGHT, PAINTED_HEIGHT, PAINTED_HEIGHT);
+  ctx.drawImage(source, -PAINTED_HEIGHT / 2, -PAINTED_FEET * PAINTED_HEIGHT, PAINTED_HEIGHT, PAINTED_HEIGHT);
+
+  // Boss crowns stay in code too: the anchor map lives in mobs2d.ts, in 256 px sprite space.
+  if (look.crown) {
+    const cx = ((look.crown[0] - 128) / 256) * PAINTED_HEIGHT;
+    const cy = ((look.crown[1] - 243) / 256) * PAINTED_HEIGHT;
+    drawCrown(ctx, cx, cy, look.crown[2]);
+  }
+  const glow = opts.glow ?? 0;
+  if (glow > 0.02 && look.glowRgb) drawOrbGlow(ctx, look.glowRgb, glow);
   ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Mob color variants
+// ---------------------------------------------------------------------------
+
+type Rgb = [number, number, number];
+
+function parseHex(hex: string): Rgb | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** RGB (0..255) to HSL with h in degrees (0..360) and s, l in 0..1. */
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const mx = Math.max(rn, gn, bn);
+  const mn = Math.min(rn, gn, bn);
+  const l = (mx + mn) / 2;
+  const d = mx - mn;
+  if (d < 1e-6) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h: number;
+  if (mx === rn) h = ((gn - bn) / d) % 6;
+  else if (mx === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+}
+
+/** HSL (h in degrees, s and l in 0..1) back to RGB (0..255). */
+function hslToRgb(h: number, s: number, l: number): Rgb {
+  const hh = ((h % 360) + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = l - c / 2;
+  let rgb: Rgb;
+  if (hh < 60) rgb = [c, x, 0];
+  else if (hh < 120) rgb = [x, c, 0];
+  else if (hh < 180) rgb = [0, c, x];
+  else if (hh < 240) rgb = [0, x, c];
+  else if (hh < 300) rgb = [x, 0, c];
+  else rgb = [c, 0, x];
+  return [Math.round((rgb[0] + m) * 255), Math.round((rgb[1] + m) * 255), Math.round((rgb[2] + m) * 255)];
+}
+
+/** Signed hue difference a - b wrapped to -180..180. */
+function hueDelta(a: number, b: number): number {
+  return ((a - b + 540) % 360) - 180;
+}
+
+/**
+ * Recolor a painted mob toward its data color (for example, the blue Abyssal serpent or the
+ * teal Kappa Yokai). Painted art gives the shading and detail; a cached hue shift gives the variant.
+ * Only hues near the painted dominant hue move, so far-off accents (gold sparkles, cream bellies,
+ * blue eyes) keep their painted color.
+ */
+function paintedMobSource(icon: string, pose: string, img: HTMLImageElement, color: string): CanvasImageSource {
+  const info = paintedMobInfo(icon);
+  if (!info) return img;
+  const base = parseHex(info.base);
+  const target = parseHex(color);
+  if (!base || !target) return img;
+  const [baseH, baseS] = rgbToHsl(base[0], base[1], base[2]);
+  const [targetH, targetS] = rgbToHsl(target[0], target[1], target[2]);
+  const colorDelta = Math.abs(hueDelta(targetH, baseH));
+  const satRatio = targetS / Math.max(0.05, baseS);
+  // Same color family as the default mob: keep the painted art untouched. A clearly more
+  // saturated color near the base hue (Bronze Sentinel) still counts as a variant.
+  if (colorDelta < 4 || (colorDelta < 6 && satRatio < 1.5)) return img;
+  const shift = hueDelta(targetH, info.hue);
+  const satMul = clamp(satRatio, 0.8, 1.7);
+  const key = `${icon}/${pose}/${color.toLowerCase()}`;
+  const cached = paintedTints.get(key);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return img;
+  try {
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    if (!g) return img;
+    g.drawImage(img, 0, 0);
+    const data = g.getImageData(0, 0, w, h);
+    const px = data.data;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] === 0) continue;
+      const [hue, sat, lum] = rgbToHsl(px[i], px[i + 1], px[i + 2]);
+      const dist = Math.abs(hueDelta(hue, info.hue));
+      if (dist >= 80 || sat < 0.02) continue;
+      // Full shift near the painted hue, fading out to no shift at 80 degrees away.
+      const weight = dist <= 55 ? 1 : (80 - dist) / 25;
+      const out = hslToRgb(hue + shift * weight, clamp(sat * (1 + (satMul - 1) * weight), 0, 1), lum);
+      px[i] = out[0];
+      px[i + 1] = out[1];
+      px[i + 2] = out[2];
+    }
+    g.putImageData(data, 0, 0);
+    paintedTints.set(key, cv);
+    return cv;
+  } catch {
+    // Tainted canvas or no 2D context: keep the painted colors.
+    paintedTints.set(key, img);
+    return img;
+  }
 }
 
 function lookFor(spec: SpriteSpec): Look | null {
@@ -174,15 +348,49 @@ export function drawSprite(ctx: CanvasRenderingContext2D, spec: SpriteSpec, opts
   if (alpha <= 0.01) return;
 
   if (spec.kind === 'hero') {
-    preloadPaintedHero(spec.cls);
-    const pose = paintedHeroPose(action, walk, t, seed);
-    const img = paintedHeroSprite(spec.cls, pose);
+    const key = `hero-${spec.cls}`;
+    preloadPainted(key, HERO_POSES);
+    const img = paintedImage(`${key}-${poseFor(action, walk, t, seed, true)}`);
     if (img) {
-      drawPaintedHero(ctx, spec.cls, img, opts, action, at, walk, alpha, seed);
+      drawPaintedActor(ctx, img, opts, action, at, walk, alpha, seed, {
+        shadow: spec.cls === 'staff' ? 0.255 : 0.265,
+      });
       return;
+    }
+  } else {
+    const setName = actorSetFor(spec);
+    if (setName) {
+      preloadPainted(setName, ACTOR_POSES);
+      const pose = poseFor(action, walk, t, seed, false);
+      const img = paintedImage(`${setName}-${pose}`);
+      if (img) {
+        const info = spec.kind === 'mob' ? paintedMobInfo(spec.icon) : null;
+        const look = lookFor(spec);
+        const boss = spec.kind === 'mob' && !!spec.boss;
+        // A defeated boss loses its crown and aura with the down pose.
+        const bossFx = boss && action !== 'death';
+        drawPaintedActor(
+          ctx,
+          spec.kind === 'mob' ? paintedMobSource(spec.icon, pose, img, spec.color) : img,
+          opts,
+          action,
+          at,
+          walk,
+          alpha,
+          seed,
+          {
+            shadow: info ? (boss ? Math.max(info.shadow, 0.36) : info.shadow) : 0.265,
+            aura: info && bossFx ? info.aura : undefined,
+            crown: info && bossFx ? info.crown : undefined,
+            glowRgb: look ? (look.orbRgb ?? '255,224,150') : undefined,
+          },
+        );
+        return;
+      }
     }
   }
 
+  // Code-drawn fallback: used while a sprite file loads, when it is missing, or for unknown ids.
   const phase = t * 10 + seed * 3;
   const idle = Math.sin(t * 2.2 + seed) * 0.011;
   let hop = 0;
@@ -247,17 +455,7 @@ export function drawSprite(ctx: CanvasRenderingContext2D, spec: SpriteSpec, opts
     drawMobArt(ctx, spec.icon, spec.color, !!spec.boss, { t, seed });
   }
 
-  if ((opts.glow ?? 0) > 0.02 && look) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(0.24, -0.6, 0.02, 0.24, -0.6, 0.4);
-    g.addColorStop(0, `rgba(${look.orbRgb ?? '255,224,150'},${0.55 * clamp(opts.glow ?? 0)})`);
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0.24, -0.6, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
+  const glow = opts.glow ?? 0;
+  if (glow > 0.02 && look) drawOrbGlow(ctx, look.orbRgb ?? '255,224,150', glow);
   ctx.restore();
 }

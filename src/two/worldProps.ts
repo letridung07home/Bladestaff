@@ -177,6 +177,7 @@ function drawRock(ctx: Ctx, regionId: string, th: Theme2D, ch: string, t: number
     ctx.lineTo(1, -12);
     ctx.lineTo(8, 0);
     ctx.stroke();
+    ctx.restore();
     return;
   }
   // Boulder cluster.

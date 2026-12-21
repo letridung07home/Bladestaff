@@ -812,3 +812,37 @@ export function drawMobArt(ctx: Ctx, icon: string, color: string, boss: boolean,
   }
 }
 
+/**
+ * Data for painted mob sprites (public/art/sprites/mob-<icon>-<pose>.webp).
+ * Crown anchors use the 256x256 sprite space; `base` is the default mob color for the icon,
+ * so other mobs that share an icon get a hue-shifted variant of the same painted art.
+ */
+export interface PaintedMobInfo {
+  /** Default mob color for the icon (for example Moss Slime). Mobs with this color use the painted art as-is. */
+  base: string;
+  /** Dominant hue of the painted art in degrees (0..360); recolored variants rotate from this hue. */
+  hue: number;
+  /** Boss aura color as "r,g,b" for drawBossAura. */
+  aura: string;
+  /** Crown base center [x, y] in 256 px sprite space and the crown scale. */
+  crown: [number, number, number];
+  /** Contact shadow half-width in sprite units. */
+  shadow: number;
+}
+
+const PAINTED_MOB_INFO: Record<string, PaintedMobInfo> = {
+  slime: { base: '#7fd46b', hue: 73.5, aura: '255,214,120', crown: [128, 100, 0.8], shadow: 0.35 },
+  beast: { base: '#9ad14b', hue: 77.9, aura: '255,214,120', crown: [128, 62, 0.6], shadow: 0.33 },
+  treant: { base: '#3fae6a', hue: 50.7, aura: '160,255,190', crown: [128, 40, 0.72], shadow: 0.34 },
+  golem: { base: '#a58b6a', hue: 24.9, aura: '255,190,110', crown: [128, 42, 0.72], shadow: 0.36 },
+  wisp: { base: '#63c7ff', hue: 190.6, aura: '140,225,255', crown: [128, 58, 0.62], shadow: 0.22 },
+  serpent: { base: '#53d6a8', hue: 152.7, aura: '120,235,205', crown: [126, 46, 0.62], shadow: 0.34 },
+  dragon: { base: '#e0b45a', hue: 29.6, aura: '255,210,120', crown: [128, 46, 0.64], shadow: 0.35 },
+  imp: { base: '#ff7a45', hue: 14.1, aura: '255,150,100', crown: [128, 52, 0.68], shadow: 0.31 },
+  bandit: { base: '#e3a44b', hue: 22.8, aura: '255,190,120', crown: [128, 32, 0.66], shadow: 0.3 },
+};
+
+export function paintedMobInfo(icon: string): PaintedMobInfo | null {
+  return Object.prototype.hasOwnProperty.call(PAINTED_MOB_INFO, icon) ? PAINTED_MOB_INFO[icon] : null;
+}
+
