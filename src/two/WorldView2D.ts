@@ -14,7 +14,7 @@ type Step = { x: number; y: number };
 type After = { type: 'spawn'; idx: number } | { type: 'boss' } | null;
 
 const WALK_TIME = 0.19;
-const HERO_SIZE = 78;
+const HERO_SIZE = 88;
 const COMP_SIZE = 68;
 const TRAIL_STEP = 6;
 const TRAIL_LEN = 46;

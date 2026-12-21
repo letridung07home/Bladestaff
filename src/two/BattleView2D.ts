@@ -205,7 +205,7 @@ export class BattleView2D {
   }
 
   private unitBaseSize(v: { hero: boolean; boss: boolean; spec: SpriteSpec }): number {
-    if (v.hero) return 90;
+    if (v.hero) return 100;
     if (v.boss) return 110;
     if (v.spec.kind === 'companion') return 82;
     return 70;
