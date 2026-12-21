@@ -1,4 +1,5 @@
-import { ISLAND, isoAt, tRand, TH, TW } from './worldArt';
+import { MAP_H, MAP_W } from '../game/world';
+import { gridAt, PAD_L, PAD_R, PAD_T, tRand } from './worldArt';
 import { darken, lighten, type Theme2D } from './theme2d';
 
 type Ctx = CanvasRenderingContext2D;
@@ -213,7 +214,12 @@ function drawRock(ctx: Ctx, regionId: string, th: Theme2D, ch: string, t: number
     ctx.fill();
   }
   // Moss or gold flecks.
-  ctx.fillStyle = regionId === 'loong' ? 'rgba(255,222,140,0.8)' : 'rgba(120,200,120,0.75)';
+  ctx.fillStyle =
+    regionId === 'loong'
+      ? 'rgba(255,222,140,0.8)'
+      : regionId === 'cinder'
+        ? 'rgba(255,176,88,0.75)'
+        : 'rgba(120,200,120,0.75)';
   ctx.beginPath();
   ctx.ellipse(-8, -33, 10, 4, -0.25, 0, Math.PI * 2);
   ctx.fill();
@@ -378,7 +384,7 @@ export function drawTileProp(
   y: number,
   t: number,
 ): void {
-  const { x: cx, y: cy } = isoAt(x, y);
+  const { x: cx, y: cy } = gridAt(x, y);
   const r1 = tRand(x, y, 21);
   const r2 = tRand(x, y, 22);
   ctx.save();
@@ -389,17 +395,48 @@ export function drawTileProp(
   else if (ch === 'k') drawPillar(ctx, regionId, th, t, r1);
   else if (ch === 'x') drawPillar(ctx, regionId, th, t, r1);
   ctx.restore();
-  void TH;
-  void TW;
+}
+
+export interface ScatterProp {
+  x: number;
+  y: number;
+  ch: string;
+}
+
+/** Scenic props scattered in the painted border around the walkable region map. */
+export function borderProps(regionId: string): ScatterProp[] {
+  const out: ScatterProp[] = [];
+  const borderChar = (x: number, y: number): string => {
+    const k = tRand(x, y, 93);
+    if (regionId === 'verdantglade') return k < 0.72 ? 't' : 'r';
+    if (regionId === 'cinder') return k < 0.66 ? '^' : 'r';
+    if (regionId === 'aqualis') return k < 0.3 ? 'k' : 't';
+    return k < 0.42 ? 'x' : 't';
+  };
+  for (let y = -PAD_T; y < 0; y++) {
+    for (let x = -PAD_L; x < MAP_W + PAD_R; x++) {
+      if (x >= 3 && x <= 7) continue; // keep the landmark glade clear
+      if (tRand(x, y, 91) < (y === -1 ? 0.2 : 0.15)) out.push({ x, y, ch: borderChar(x, y) });
+    }
+  }
+  const sideCols = [-PAD_L, -PAD_L + 1, MAP_W + PAD_R - 2, MAP_W + PAD_R - 1];
+  for (let y = 0; y < MAP_H; y++) {
+    for (const x of sideCols) {
+      if (tRand(x, y, 92) < 0.16) out.push({ x, y, ch: borderChar(x, y) });
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
-// Large region landmarks drawn behind the island
+// Large region landmark painted in the top border above the map
 // ---------------------------------------------------------------------------
 
 export function drawLandmark(ctx: Ctx, regionId: string, th: Theme2D, t: number): void {
+  const anchor = gridAt(MAP_W / 2 - 0.5, -0.9);
   ctx.save();
-  ctx.translate(ISLAND.top.x + 24, ISLAND.top.y + 26);
+  ctx.translate(anchor.x, anchor.y);
+  ctx.scale(0.62, 0.62);
   if (regionId === 'verdantglade') landmarkTree(ctx, th, t);
   else if (regionId === 'cinder') landmarkFort(ctx, t);
   else if (regionId === 'aqualis') landmarkShrine(ctx, t);
