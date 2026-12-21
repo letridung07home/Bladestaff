@@ -1,11 +1,11 @@
 import { COMPANION_MAP } from '../game/companions';
 import { bfsAdjacent, bfsPath, inMap, isWalkable, spawnMobForStage, tileChar } from '../game/engine';
 import { actions, getGameState } from '../game/store';
-import { MAP_H, MAP_W, REGION_MAP } from '../game/world';
+import { MAP_H, MAP_W, REGION_MAP, REGION_ORDER } from '../game/world';
 import type { HeroClass, RegionDef } from '../game/types';
-import { drawBackdrop, drawIslandBase, drawTile, ISLAND, isoAt, tRand, TH, TW, tileAtWorld } from './worldArt';
+import { buildGroundLayer, drawBackdrop, drawTileFx, gridAt, tRand, TILE, tileAtWorld, WORLD_H, WORLD_W, WORLD_X, WORLD_Y } from './worldArt';
 import { drawChest, drawDig, drawFogPuff, drawPortal, drawStatue } from './worldPois';
-import { drawLandmark, drawTileProp } from './worldProps';
+import { borderProps, drawLandmark, drawTileProp } from './worldProps';
 import { drawSprite, preloadSprites, SpriteGate, spriteLoadKey, type SpriteSpec } from './sprite2d';
 import { theme2d, type Theme2D } from './theme2d';
 import { star4 } from './draw';
@@ -19,10 +19,15 @@ const COMP_SIZE = 68;
 const TRAIL_STEP = 6;
 const TRAIL_LEN = 46;
 const FOG_FADE = 0.7;
-/** Formation offsets (world px) so companions flank the hero in a loose V. */
+const PROP_SCALE = 0.94;
+/** Slightly closer than cover so the camera can follow the hero while the padded map fills the screen. */
+const FOLLOW_FILL = 1.28;
+/** World-space headroom above the hero's feet, including a small HUD gap. */
+const HERO_HEAD_CLEAR = HERO_SIZE * 1.18 + 10;
+/** Formation offsets (world px) so companions flank the hero without covering nearby pickups. */
 const COMP_OFFSETS: [number, number][] = [
-  [-62, 30],
-  [58, 48],
+  [-46, 26],
+  [28, 44],
 ];
 
 interface Poi {
@@ -85,6 +90,8 @@ export class WorldView2D {
   private h = 0;
   private dpr = 1;
   private zoom = 0.9;
+  private hudTop = 210;
+  private groundLayer: HTMLCanvasElement | null = null;
 
   private regionId = '';
   private region!: RegionDef;
@@ -232,6 +239,8 @@ export class WorldView2D {
     this.regionId = rid;
     this.region = REGION_MAP[rid];
     this.th = theme2d(rid);
+    this.groundLayer = buildGroundLayer(rid, this.region.map);
+    this.measureHud();
     this.props = [];
     this.enemies = [];
     this.bossEnemy = null;
@@ -251,6 +260,7 @@ export class WorldView2D {
         if (ch === 't' || ch === '^' || ch === 'r' || ch === 'k' || ch === 'x') this.props.push({ x, y, ch });
       }
     }
+    this.props.push(...borderProps(rid));
     r.treasures.forEach(([x, y], i) => this.pois.push({ kind: 'chest', key: `t${i}`, x, y, pop: 0, shown: false }));
     r.digs.forEach(([x, y], i) => this.pois.push({ kind: 'dig', key: `d${i}`, x, y, pop: 0, shown: false }));
     this.pois.push({ kind: 'statue', key: 'statue', x: r.statue[0], y: r.statue[1], pop: 1, shown: false });
@@ -345,7 +355,7 @@ export class WorldView2D {
   // -------------------------------------------------------------------------
 
   private heroWorld(): Step {
-    return isoAt(this.heroPos.x, this.heroPos.y);
+    return gridAt(this.heroPos.x, this.heroPos.y);
   }
 
   private resetTrail(): void {
@@ -366,8 +376,9 @@ export class WorldView2D {
     this.after = null;
     const hw = this.heroWorld();
     if (this.snapCam) {
-      this.cam.x = hw.x;
-      this.cam.y = hw.y;
+      const c = this.clampCamera(hw.x, hw.y);
+      this.cam.x = c.x;
+      this.cam.y = c.y;
       this.pan.x = 0;
       this.pan.y = 0;
       this.panTarget.x = 0;
@@ -445,12 +456,12 @@ export class WorldView2D {
     if (this.modalOpen || this.after || this.walking) return;
     const v = this.input;
     if (Math.abs(v.x) < 0.2 && Math.abs(v.y) < 0.2) return;
-    // Pick the grid neighbor whose screen direction best matches the input stick.
+    // Pick the grid neighbor whose top-down direction best matches the hidden WASD input.
     const cands: { dx: number; dy: number; sx: number; sy: number }[] = [
-      { dx: 1, dy: 0, sx: TW / 2, sy: TH / 2 },
-      { dx: -1, dy: 0, sx: -TW / 2, sy: -TH / 2 },
-      { dx: 0, dy: 1, sx: -TW / 2, sy: TH / 2 },
-      { dx: 0, dy: -1, sx: TW / 2, sy: -TH / 2 },
+      { dx: 1, dy: 0, sx: 1, sy: 0 },
+      { dx: -1, dy: 0, sx: -1, sy: 0 },
+      { dx: 0, dy: 1, sx: 0, sy: 1 },
+      { dx: 0, dy: -1, sx: 0, sy: -1 },
     ];
     let best: (typeof cands)[number] | null = null;
     let bestDot = 0.3;
@@ -494,8 +505,8 @@ export class WorldView2D {
         this.fromPos = { x: this.heroPos.x, y: this.heroPos.y };
         this.walking = true;
         this.walkT = 0;
-        const dxScreen = (next.x - next.y - (this.fromPos.x - this.fromPos.y)) * (TW / 2);
-        if (Math.abs(dxScreen) > 1) this.heroFacing = dxScreen > 0 ? 1 : -1;
+        const dxScreen = next.x - this.fromPos.x;
+        if (Math.abs(dxScreen) > 0.01) this.heroFacing = dxScreen > 0 ? 1 : -1;
       } else if (this.after) {
         if (!this.modalOpen) this.runAfter();
       } else {
@@ -520,41 +531,13 @@ export class WorldView2D {
     }
   }
 
-  /** Diamond of the island ground, shrunk toward its centre so units stay on the tiles. */
-  private islandPoly(scale: number): Step[] {
-    const cx = (ISLAND.top.x + ISLAND.right.x + ISLAND.bottom.x + ISLAND.left.x) / 4;
-    const cy = (ISLAND.top.y + ISLAND.right.y + ISLAND.bottom.y + ISLAND.left.y) / 4;
-    return [ISLAND.top, ISLAND.right, ISLAND.bottom, ISLAND.left].map((p) => ({
-      x: cx + (p.x - cx) * scale,
-      y: cy + (p.y - cy) * scale,
-    }));
-  }
-
-  private insidePoly(x: number, y: number, poly: Step[]): boolean {
-    let sign = 0;
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i];
-      const b = poly[(i + 1) % poly.length];
-      const cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
-      if (Math.abs(cross) < 1e-4) continue;
-      const s = Math.sign(cross);
-      if (sign === 0) sign = s;
-      else if (s !== sign) return false;
-    }
-    return true;
-  }
-
-  /** If a target point is off the island, slide it toward the hero until it is back inside. */
-  private keepOnIsland(hx: number, hy: number, tx: number, ty: number, poly: Step[]): Step {
-    if (this.insidePoly(tx, ty, poly)) return { x: tx, y: ty };
-    let lo = 0;
-    let hi = 1;
-    for (let i = 0; i < 10; i++) {
-      const mid = (lo + hi) / 2;
-      if (this.insidePoly(hx + (tx - hx) * mid, hy + (ty - hy) * mid, poly)) lo = mid;
-      else hi = mid;
-    }
-    return { x: hx + (tx - hx) * lo, y: hy + (ty - hy) * lo };
+  /** Keep a follower soft-anchored inside the painted map. */
+  private keepNearMap(tx: number, ty: number): Step {
+    const m = 28;
+    return {
+      x: Math.max(m, Math.min(MAP_W * TILE - m, tx)),
+      y: Math.max(m, Math.min(MAP_H * TILE - m, ty)),
+    };
   }
 
   private updateFollowers(dt: number): void {
@@ -564,12 +547,11 @@ export class WorldView2D {
       this.trail.unshift({ x: hw.x, y: hw.y });
       if (this.trail.length > TRAIL_LEN) this.trail.pop();
     }
-    const poly = this.islandPoly(0.97);
     for (let i = 0; i < this.comps.length; i++) {
       const c = this.comps[i];
       const off = COMP_OFFSETS[i % COMP_OFFSETS.length];
       const bob = Math.sin(this.time * 2.1 + i * 1.7) * 2;
-      const safe = this.keepOnIsland(hw.x, hw.y, hw.x + off[0], hw.y + off[1] + bob, poly);
+      const safe = this.keepNearMap(hw.x + off[0], hw.y + off[1] + bob);
       const tx = safe.x;
       const ty = safe.y;
       const dx = tx - c.x;
@@ -589,8 +571,40 @@ export class WorldView2D {
   // Camera + frame update
   // -------------------------------------------------------------------------
 
+  /** Measure where the top HUD ends so the hero sits in the open map area below it. */
+  private measureHud(): void {
+    const shell = this.container.closest('.world3d');
+    if (!shell) return;
+    const self = this.container.getBoundingClientRect();
+    const pips = shell.querySelector<HTMLElement>('.world3d-pips');
+    if (!pips) return;
+    const bottom = pips.getBoundingClientRect().bottom - self.top;
+    if (bottom > 0) this.hudTop = Math.round(bottom) + 8;
+  }
+
   private viewCY(): number {
-    return this.h * 0.5 + 10;
+    // Keep the whole hero sprite below the top HUD, even on short phones.
+    const safeTop = this.hudTop + HERO_HEAD_CLEAR * this.zoom;
+    const lo = Math.max(this.h * 0.52, safeTop);
+    const hi = Math.max(lo, Math.min(this.h * 0.78, this.h - 52));
+    const focus = (this.hudTop + this.h) / 2;
+    return Math.min(hi, Math.max(lo, focus));
+  }
+
+  /** Clamp a camera target so the padded painted world always fills the canvas. */
+  private clampCamera(x: number, y: number): Step {
+    const cy = this.viewCY();
+    const halfW = this.w / (2 * this.zoom);
+    const topH = cy / this.zoom;
+    const botH = (this.h - cy) / this.zoom;
+    const minX = WORLD_X + halfW;
+    const maxX = WORLD_X + WORLD_W - halfW;
+    const minY = WORLD_Y + topH;
+    const maxY = WORLD_Y + WORLD_H - botH;
+    return {
+      x: maxX >= minX ? Math.max(minX, Math.min(maxX, x)) : (minX + maxX) / 2,
+      y: maxY >= minY ? Math.max(minY, Math.min(maxY, y)) : (minY + maxY) / 2,
+    };
   }
 
   private worldToScreen(wx: number, wy: number): Step {
@@ -617,13 +631,10 @@ export class WorldView2D {
     this.pan.x += (this.panTarget.x - this.pan.x) * kp;
     this.pan.y += (this.panTarget.y - this.pan.y) * kp;
     const hw = this.heroWorld();
-    let tx = hw.x + this.pan.x;
-    let ty = hw.y + this.pan.y;
-    tx = Math.max(ISLAND.left.x + 150, Math.min(ISLAND.right.x - 150, tx));
-    ty = Math.max(ISLAND.top.y + 130, Math.min(ISLAND.bottom.y - 70, ty));
+    const target = this.clampCamera(hw.x + this.pan.x, hw.y + this.pan.y);
     const k = 1 - Math.exp(-dt * 6.5);
-    this.cam.x += (tx - this.cam.x) * k;
-    this.cam.y += (ty - this.cam.y) * k;
+    this.cam.x += (target.x - this.cam.x) * k;
+    this.cam.y += (target.y - this.cam.y) * k;
   }
 
   private update(dt: number): void {
@@ -662,41 +673,38 @@ export class WorldView2D {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    drawBackdrop(ctx, w, h, th, this.regionId, this.time, this.cam.x, this.cam.y, this.zoom);
+    drawBackdrop(ctx, w, h, this.regionId, this.time);
 
     ctx.save();
     ctx.translate(w / 2, this.viewCY());
     ctx.scale(this.zoom, this.zoom);
     ctx.translate(-this.cam.x, -this.cam.y);
 
-    drawIslandBase(ctx, th, this.regionId, this.time);
+    if (this.groundLayer) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(this.groundLayer, WORLD_X, WORLD_Y, WORLD_W, WORLD_H);
+      ctx.restore();
+    }
+    this.drawTileFx();
     drawLandmark(ctx, this.regionId, th, this.time);
 
-    // Island ground tiles in depth order.
-    for (let d = 0; d <= MAP_W + MAP_H - 2; d++) {
-      for (let x = 0; x < MAP_W; x++) {
-        const y = d - x;
-        if (y < 0 || y >= MAP_H) continue;
-        const ch = this.region.map[y][x];
-        drawTile(ctx, th, this.regionId, x, y, ch, !!this.revealed[y * MAP_W + x], this.time);
-      }
-    }
-
-    // Depth-sorted props, pickups, foes and party.
+    // Depth-sorted props, pickups, foes and party on the top-down painted map.
     const items: { y: number; z: number; draw: () => void }[] = [];
     for (const pr of this.props) {
-      const rev = !!this.revealed[pr.y * MAP_W + pr.x];
-      const p = isoAt(pr.x, pr.y);
+      const inside = pr.x >= 0 && pr.x < MAP_W && pr.y >= 0 && pr.y < MAP_H;
+      const rev = inside ? !!this.revealed[pr.y * MAP_W + pr.x] : true;
+      const p = gridAt(pr.x, pr.y);
       items.push({
-        y: p.y,
+        y: p.y + 8,
         z: 0,
         draw: () => {
-          // Scale scenery down so the party and paths stay readable.
           ctx.save();
           ctx.translate(p.x, p.y);
-          ctx.scale(0.72, 0.72);
+          ctx.scale(PROP_SCALE, PROP_SCALE);
           ctx.translate(-p.x, -p.y);
-          // Unrevealed scenery stays visible, softly veiled by distance mist.
+          // Unrevealed scenery sits under the fog bank until the tile is found.
           if (!rev) ctx.globalAlpha = 0.55;
           drawTileProp(ctx, this.regionId, th, pr.ch, pr.x, pr.y, this.time);
           ctx.restore();
@@ -705,17 +713,17 @@ export class WorldView2D {
     }
     for (const poi of this.pois) {
       if (!poi.shown) continue;
-      const p = isoAt(poi.x, poi.y);
+      const p = gridAt(poi.x, poi.y);
       items.push({ y: p.y, z: 1, draw: () => this.drawPoi(poi, p) });
     }
     for (const e of this.enemies) {
       if (!e.shown) continue;
-      const p = isoAt(e.x, e.y);
+      const p = gridAt(e.x, e.y);
       items.push({ y: p.y, z: 2, draw: () => this.drawEnemy(e, p, false) });
     }
     if (this.bossEnemy?.shown) {
       const be = this.bossEnemy;
-      const p = isoAt(be.x, be.y);
+      const p = gridAt(be.x, be.y);
       items.push({ y: p.y, z: 2, draw: () => this.drawEnemy(be, p, true) });
     }
     for (let i = 0; i < this.comps.length; i++) {
@@ -742,10 +750,40 @@ export class WorldView2D {
     items.sort((a, b) => a.y - b.y || a.z - b.z);
     for (const it of items) it.draw();
 
+    this.drawWorldLabels();
     this.drawFog();
     ctx.restore();
 
     this.drawAmbient();
+  }
+
+  /** Labels are UI: draw them above the depth-sorted scenery so props cannot hide them. */
+  private drawWorldLabels(): void {
+    if (!this.portalHasNextRegion()) return;
+    for (const poi of this.pois) {
+      if (!poi.shown || poi.kind !== 'portal') continue;
+      const p = gridAt(poi.x, poi.y);
+      this.pill('Next Region', p.x, p.y + 26, 'violet');
+    }
+  }
+
+  /** Live sparkle, ripple and cloud layer over the visible water, lava and cloud tiles. */
+  private drawTileFx(): void {
+    const left = this.cam.x - this.w / (2 * this.zoom) - TILE;
+    const right = this.cam.x + this.w / (2 * this.zoom) + TILE;
+    const cy = this.viewCY();
+    const top = this.cam.y - cy / this.zoom - TILE;
+    const bottom = this.cam.y + (this.h - cy) / this.zoom + TILE;
+    const x0 = Math.max(0, Math.floor(left / TILE));
+    const x1 = Math.min(MAP_W - 1, Math.floor(right / TILE));
+    const y0 = Math.max(0, Math.floor(top / TILE));
+    const y1 = Math.min(MAP_H - 1, Math.floor(bottom / TILE));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const ch = this.region.map[y]?.[x];
+        if (ch) drawTileFx(this.ctx, this.regionId, x, y, ch, this.time);
+      }
+    }
   }
 
   private drawHero(hw: Step): void {
@@ -774,11 +812,11 @@ export class WorldView2D {
   private pill(text: string, x: number, y: number, tone: 'gold' | 'pink' | 'violet'): void {
     const ctx = this.ctx;
     ctx.save();
-    ctx.font = '800 10.5px Nunito, system-ui, sans-serif';
+    ctx.font = '800 11.5px Nunito, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const w = ctx.measureText(text).width + 16;
-    const h = 18;
+    const w = ctx.measureText(text).width + 18;
+    const h = 20;
     ctx.fillStyle = tone === 'gold' ? 'rgba(64,42,28,0.86)' : tone === 'pink' ? 'rgba(104,40,74,0.86)' : 'rgba(40,36,92,0.86)';
     ctx.strokeStyle = tone === 'gold' ? 'rgba(255,224,150,0.85)' : 'rgba(255,255,255,0.5)';
     ctx.lineWidth = 1.4;
@@ -836,11 +874,18 @@ export class WorldView2D {
         drawStatue(ctx, !!prog?.collected.statue, this.time);
       } else if (poi.kind === 'portal') {
         drawPortal(ctx, this.time, poi.x * 0.4);
-        this.pill('Next Region', 0, 26, 'violet');
       }
       ctx.restore();
     }
     ctx.restore();
+  }
+
+  /** True only when the portal can travel onward, mirroring the world step rule. */
+  private portalHasNextRegion(): boolean {
+    const idx = REGION_ORDER.indexOf(this.regionId);
+    const nextId = idx >= 0 ? REGION_ORDER[idx + 1] : undefined;
+    const player = getGameState().player;
+    return !!nextId && !!player?.regions[this.regionId]?.bossDefeated && player.unlockedRegions.includes(nextId);
   }
 
   private drawEnemy(e: EnemyVis, p: Step, boss: boolean): void {
@@ -874,23 +919,33 @@ export class WorldView2D {
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         if (this.revealed[y * MAP_W + x]) continue;
-        const p = isoAt(x, y);
+        const p = gridAt(x, y);
         const seed = tRand(x, y, 61);
         const drift = Math.sin(this.time * 0.35 + seed * 6) * 3;
-        drawFogPuff(ctx, p.x + drift, p.y + 2, 0.28 + seed * 0.1, this.time, seed, 0.3, this.th.cloud, this.th.cloudShade);
+        ctx.save();
+        const g = ctx.createLinearGradient(p.x, p.y - TILE / 2, p.x, p.y + TILE / 2);
+        g.addColorStop(0, this.th.cloud);
+        g.addColorStop(1, this.th.cloudShade);
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.roundRect(p.x - TILE / 2 - 5, p.y - TILE / 2 - 5, TILE + 10, TILE + 10, 22);
+        ctx.fill();
+        ctx.restore();
+        drawFogPuff(ctx, p.x + drift, p.y + 2, 1.05 + seed * 0.08, this.time, seed, 0.92, this.th.cloud, this.th.cloudShade);
       }
     }
     for (const f of this.fogFades) {
       const k = Math.min(1, f.t / FOG_FADE);
-      const p = isoAt(f.x, f.y);
+      const p = gridAt(f.x, f.y);
       drawFogPuff(
         ctx,
         p.x,
-        p.y + 2 - k * 16,
-        0.34 + k * 0.32,
+        p.y + 2 - k * 18,
+        1.12 + k * 0.38,
         this.time,
         f.seed,
-        Math.pow(1 - k, 1.3) * 0.78,
+        Math.pow(1 - k, 1.3) * 0.9,
         this.th.cloud,
         this.th.cloudShade,
       );
@@ -1029,19 +1084,19 @@ export class WorldView2D {
     };
     for (const poi of this.pois) {
       if (!poi.shown) continue;
-      const p = isoAt(poi.x, poi.y);
+      const p = gridAt(poi.x, poi.y);
       const lift = poi.kind === 'statue' ? 44 : poi.kind === 'portal' ? 40 : poi.kind === 'companion' ? 34 : poi.kind === 'chest' ? 20 : 10;
       const rad = poi.kind === 'statue' || poi.kind === 'portal' ? 40 : 32;
       test(p.x, p.y, lift, poi.x, poi.y, rad);
     }
     for (const e of this.enemies) {
       if (!e.shown) continue;
-      const p = isoAt(e.x, e.y);
+      const p = gridAt(e.x, e.y);
       test(p.x, p.y, 24, e.x, e.y, 30);
     }
     if (this.bossEnemy?.shown) {
       const b = this.bossEnemy;
-      const p = isoAt(b.x, b.y);
+      const p = gridAt(b.x, b.y);
       test(p.x, p.y, 44, b.x, b.y, 48);
     }
     if (best) {
@@ -1071,7 +1126,16 @@ export class WorldView2D {
     this.canvas.height = Math.round(h * this.dpr);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
-    this.zoom = Math.max(0.68, Math.min(1.0, w / 540));
+    this.measureHud();
+    // Slightly closer than cover so the camera can follow the hero on both axes while the padded map fills the screen.
+    // The 0.74 floor keeps the top-row hero clear of the HUD on short phones.
+    this.zoom = Math.max(0.74, Math.min(1.45, Math.max(w / (MAP_W * TILE), h / (MAP_H * TILE)) * FOLLOW_FILL));
+    if (this.region && this.heroTile.x > -90) {
+      const hw = this.heroWorld();
+      const c = this.clampCamera(hw.x + this.pan.x, hw.y + this.pan.y);
+      this.cam.x = c.x;
+      this.cam.y = c.y;
+    }
   }
 
   private loop = (now: number): void => {

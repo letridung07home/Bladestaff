@@ -1144,7 +1144,7 @@ p {
   inset: 0;
   overflow: hidden;
   touch-action: none;
-  background: #62b8ff;
+  background: #356e58 !important;
 }
 
 .world3d::after {
@@ -1153,7 +1153,7 @@ p {
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: radial-gradient(120% 95% at 50% 46%, transparent 62%, rgba(34, 42, 84, 0.26) 100%);
+  background: radial-gradient(120% 95% at 50% 46%, transparent 74%, rgba(24, 28, 58, 0.18) 100%);
 }
 
 .world3d-mount {
@@ -1175,8 +1175,8 @@ p {
   z-index: 3;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: calc(104px + env(safe-area-inset-top)) 10px 0;
+  gap: 5px;
+  padding: calc(102px + env(safe-area-inset-top)) 10px 0;
   pointer-events: none;
 }
 
@@ -1340,7 +1340,7 @@ p {
 
 .region-pip {
   position: relative;
-  height: 48px;
+  height: 46px;
   padding: 0;
   overflow: hidden;
   border-radius: 13px;
