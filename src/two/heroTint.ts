@@ -10,9 +10,9 @@ import { AVATAR_EYE_COLORS, AVATAR_HAIR_COLORS, AVATAR_SKIN_TONES, avatarColorKe
 // Each class has one painted hair shape per pose. The painted art uses chestnut hair, amber
 // eyes and fair skin. To show the chosen avatar colors without new image files, this module
 // finds those regions in the pixels and moves them to the chosen colors:
-//  - face: the largest connected skin patch, plus its one-pixel shading halo;
+//  - face: the largest connected skin patch, plus its shading halo and outer rim tones;
 //  - hair: the warm brown art in the head box around the face, outside the face centre;
-//  - eyes: two small saturated iris patches in the upper face;
+//  - eyes: two small saturated iris patches in the upper face, with their sclera and lashes kept;
 //  - hands: small skin patches beside the body, outside the head box.
 // Recolored poses are cached per pose and colors.
 
@@ -106,9 +106,28 @@ function isSkinTone(r: number, h: number, s: number, l: number): boolean {
   return isSkinPixel(r, h, s, l) && s >= 0.22 && (l >= 0.78 || h <= 19);
 }
 
-/** Darker warm skin shading (blush, cheek and chin shadow) inside or next to the face. */
-function isSkinShadow(r: number, h: number, s: number, l: number): boolean {
-  return r >= 150 && h >= 5 && h <= 45 && s >= 0.15 && s <= 0.98 && l >= 0.52 && l <= 0.97;
+// Face rim skin band, as fractions of the face box, and guards on blue/red ratio: gold, cape and
+// chestnut hair are more orange, so skin edge tones keep more blue.
+const RIM_SIDE = 0.25;
+const RIM_BOTTOM = 0.1;
+const RIM_BLUE = 0.52;
+const RIM_BLUE_PEACH = 0.54;
+const RIM_BLUE_PINK = 0.6;
+
+/** Darker warm skin shading (blush, cheek and chin shadow). A narrower hue window is used in the eye margin so cream sclera stays. */
+function isSkinShadow(r: number, h: number, s: number, l: number, hMin = 3, hMax = 36): boolean {
+  return r >= 150 && h >= hMin && h <= hMax && s >= 0.1 && l >= 0.5 && l <= 0.97;
+}
+
+/** Skin tones on the face rim: peach blush, pink shadow and pale beige edge blend. */
+function isSkinRim(r: number, b: number, h: number, s: number, l: number, pinkHue: boolean): boolean {
+  if (r < 145 || l < 0.49 || l > 0.97 || b < r * RIM_BLUE) return false;
+  if (h >= 3 && h <= 19) return s >= 0.12;
+  if (h > 19 && h <= 36 && s >= 0.1 && s <= 0.34) return true;
+  if (h >= 12 && h <= 34 && s > 0.34 && s <= 0.62) return l >= 0.55 && l <= 0.86;
+  if (h > 19 && h <= 27 && s > 0.62) return b >= r * RIM_BLUE_PEACH && l >= 0.58 && l <= 0.83;
+  // Rose pink ear and cheek tones wrap around the hue circle.
+  return pinkHue && r >= 180 && s >= 0.25 && l >= 0.64 && l <= 0.9 && b >= r * RIM_BLUE_PINK && (h <= 2 || h >= 340);
 }
 
 /** Warm brown hair art (chestnut palette), from deep shadow to highlight. */
@@ -186,18 +205,20 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
     const mouthT = face.y0 + fh * 0.42;
     const mouthL = face.x0 + fw * 0.16;
     const mouthR = face.x1 - fw * 0.16;
+    const rimX = Math.ceil(fw * RIM_SIDE);
+    const rimB = Math.ceil(fh * RIM_BOTTOM);
     const chinT = face.y1 + fh * 0.25;
     const chinL = face.x0 - fw * 0.05;
     const chinR = face.x1 + fw * 0.05;
     const shoulderY = face.y1 + fh * 0.15;
 
-    // One-pixel halo around the face patch: cheek, ear and chin shading next to lit skin.
+    // Two-pixel halo around the face patch: cheek, ear and chin shading next to lit skin.
     const nearFace = new Uint8Array(count);
     for (const p of face.pixels) {
       const fx = p % w;
       const fy = (p / w) | 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
           const nx = fx + dx;
           const ny = fy + dy;
           if (nx >= 0 && ny >= 0 && nx < w && ny < h) nearFace[ny * w + nx] = 1;
@@ -257,11 +278,14 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
     }
     const eyeMask = new Uint8Array(count);
     const eyeBoxes: MaskBox[] = [];
+    const irisBoxes: MaskBox[] = [];
     for (const { b } of irises) {
       eyeBoxes.push({ x0: b.x0 - 2, y0: b.y0 - 2, x1: b.x1 + 2, y1: b.y1 + 2 });
+      irisBoxes.push({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
       for (const p of b.pixels) eyeMask[p] = 1;
     }
     const inEyeBox = (x: number, y: number): boolean => eyeBoxes.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1);
+    const inIrisBox = (x: number, y: number): boolean => irisBoxes.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1);
 
     // Hands: small skin patches beside the body, outside the head box. Gold trim is more yellow
     // and cast glow lies farther out, so those keep their painted color.
@@ -317,28 +341,41 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
         if (!isOpaque(i)) continue;
         const o = i * 4;
         const r = px[o];
+        const b = px[o + 2];
         const [ph, ps, pl] = hslAt(i);
         let out: Rgb | null = null;
         if (doEye && eyeMask[i]) {
           out = shiftHsl(ph, ps, pl, eyeHue, eyeSat, eyeLum);
         } else if (handMask[i]) {
           out = recolorSkin(ph, ps, pl);
-        } else if (x >= headX0 && x <= headX1 && y >= headY0 && y <= headY1 && !inEyeBox(x, y)) {
+        } else if (x >= headX0 && x <= headX1 && y >= headY0 && y <= headY1) {
           const inFaceArea = x >= faceL && x <= faceR && y >= faceT && y <= faceB;
           // The middle of the face keeps its painted eyes and brows; only the outer rim of the
           // face box (fringe and side locks) can take the hair color.
           const inFaceCenter = x > centerL && x < centerR && y > centerT && y <= face.y1;
+          const inEye = inEyeBox(x, y);
+          // The face rim band covers the outer cheek, ear and chin band around the lit skin patch
+          // where the painted fair shading blends into the outline.
+          const onRim =
+            x >= face.x0 - rimX && x <= face.x1 + rimX && y >= face.y0 - 1 && y <= face.y1 + rimB;
+          // The iris box stays untouched; the eye box margin still takes skin tones so no fair
+          // patches stay beside the eyes, while cream sclera and lashes keep their painted color.
           // In the face box every light warm pixel is skin; beside it, only bright or pink pixels
           // are skin, so orange hair highlights keep the hair palette. Darker shadow tones in the
           // face middle or next to lit face skin are skin too.
           const skin =
-            (inFaceArea && isSkinPixel(r, ph, ps, pl)) ||
-            isSkinTone(r, ph, ps, pl) ||
-            ((inFaceCenter || nearFace[i] === 1) && isSkinShadow(r, ph, ps, pl));
+            !inIrisBox(x, y) &&
+            (inEye
+              ? isSkinShadow(r, ph, ps, pl, 5, 34)
+              : (inFaceArea && isSkinPixel(r, ph, ps, pl)) ||
+                isSkinTone(r, ph, ps, pl) ||
+                ((inFaceCenter || nearFace[i] === 1) && isSkinShadow(r, ph, ps, pl)) ||
+                (onRim && !inFaceCenter && isSkinRim(r, b, ph, ps, pl, y <= face.y1)));
           if (skin) {
             // Skin pixels never take the hair color, even when the skin tone stays fair.
             if (doSkin) out = recolorSkin(ph, ps, pl);
           } else if (
+            !inEye &&
             doHair &&
             !inFaceCenter &&
             (isHairColor(ph, ps, pl) ||
