@@ -1,7 +1,9 @@
 import type { AvatarConfig, HeroClass } from '../game/types';
+import { hslToRgb, hueDelta, parseHex, rgbToHsl } from './color';
 import { clamp, drawBossAura, drawCrown, ell, paint, star4 } from './draw';
 import { drawHumanoid, type HumanoidState } from './hero2d';
-import { avatarSummary, COMPANION_IDS, companionLook, HERO_LOOKS, heroLook, normalizeAvatar, type Look } from './looks';
+import { tintedHeroSource } from './heroTint';
+import { avatarColorKey, avatarLookKey, avatarSummary, COMPANION_IDS, companionLook, HERO_LOOKS, heroLook, normalizeAvatar, type Look } from './looks';
 import { drawMobArt, paintedMobInfo } from './mobs2d';
 
 export type SpriteSpec =
@@ -164,10 +166,11 @@ interface PaintedSet {
 /** Painted files and identity for one spec, or null when only code-drawn art exists. */
 function paintedSetFor(spec: SpriteSpec): PaintedSet | null {
   if (spec.kind === 'hero') {
-    // A chosen avatar uses the code-drawn hero, which carries every hair and color choice.
-    if (spec.avatar) return null;
+    // Painted hero poses stay; the chosen avatar colors are applied when the pose is drawn.
+    const a = spec.avatar ? normalizeAvatar(spec.avatar) : null;
     const prefix = `hero-${spec.cls}`;
-    return { prefix, poses: HERO_POSES, id: `hero:${spec.cls}` };
+    const id = a ? `hero:${spec.cls}:${avatarColorKey(a)}` : `hero:${spec.cls}`;
+    return { prefix, poses: HERO_POSES, id };
   }
   if (spec.kind === 'companion') {
     if (!COMPANION_IDS.includes(spec.id)) return null;
@@ -200,12 +203,21 @@ export function preloadSprites(specs: readonly SpriteSpec[]): Promise<void> {
     if (!set || seen.has(set.id)) continue;
     seen.add(set.id);
     let job = preloadPainted(set.prefix, set.poses);
+    // Warm the color-variant cache so the first frame draws the recolored sprite at once.
+    let warm: ((pose: string, img: HTMLImageElement) => void) | null = null;
     if (spec.kind === 'mob') {
-      // Warm the color-variant cache so the first frame draws the recolored mob at once.
+      warm = (pose, img) => paintedMobSource(spec.icon, pose, img, spec.color);
+    } else if (spec.kind === 'hero' && spec.avatar) {
+      const cls = spec.cls;
+      const avatar = normalizeAvatar(spec.avatar);
+      warm = (pose, img) => tintedHeroSource(cls, avatar, pose, img);
+    }
+    if (warm) {
+      const run = warm;
       job = job.then(() => {
         for (const pose of set.poses) {
           const img = paintedImages.get(`${set.prefix}-${pose}`);
-          if (img && img.complete && img.naturalWidth > 0) paintedMobSource(spec.icon, pose, img, spec.color);
+          if (img && img.complete && img.naturalWidth > 0) run(pose, img);
         }
       });
     }
@@ -379,54 +391,6 @@ function drawPaintedActor(
 // Mob color variants
 // ---------------------------------------------------------------------------
 
-type Rgb = [number, number, number];
-
-function parseHex(hex: string): Rgb | null {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return null;
-  const n = parseInt(m[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-/** RGB (0..255) to HSL with h in degrees (0..360) and s, l in 0..1. */
-function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
-  const rn = r / 255;
-  const gn = g / 255;
-  const bn = b / 255;
-  const mx = Math.max(rn, gn, bn);
-  const mn = Math.min(rn, gn, bn);
-  const l = (mx + mn) / 2;
-  const d = mx - mn;
-  if (d < 1e-6) return [0, 0, l];
-  const s = d / (1 - Math.abs(2 * l - 1));
-  let h: number;
-  if (mx === rn) h = ((gn - bn) / d) % 6;
-  else if (mx === gn) h = (bn - rn) / d + 2;
-  else h = (rn - gn) / d + 4;
-  return [(h * 60 + 360) % 360, s, l];
-}
-
-/** HSL (h in degrees, s and l in 0..1) back to RGB (0..255). */
-function hslToRgb(h: number, s: number, l: number): Rgb {
-  const hh = ((h % 360) + 360) % 360;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
-  const m = l - c / 2;
-  let rgb: Rgb;
-  if (hh < 60) rgb = [c, x, 0];
-  else if (hh < 120) rgb = [x, c, 0];
-  else if (hh < 180) rgb = [0, c, x];
-  else if (hh < 240) rgb = [0, x, c];
-  else if (hh < 300) rgb = [x, 0, c];
-  else rgb = [c, 0, x];
-  return [Math.round((rgb[0] + m) * 255), Math.round((rgb[1] + m) * 255), Math.round((rgb[2] + m) * 255)];
-}
-
-/** Signed hue difference a - b wrapped to -180..180. */
-function hueDelta(a: number, b: number): number {
-  return ((a - b + 540) % 360) - 180;
-}
-
 /**
  * Recolor a painted mob toward its data color (for example, the blue Abyssal serpent or the
  * teal Kappa Yokai). Painted art gives the shading and detail; a cached hue shift gives the variant.
@@ -508,9 +472,17 @@ export function drawSprite(ctx: CanvasRenderingContext2D, spec: SpriteSpec, opts
     const img = paintedImage(`${set.prefix}-${pose}`);
     if (img) {
       if (spec.kind === 'hero') {
-        drawPaintedActor(ctx, img, opts, action, at, walk, alpha, seed, {
-          shadow: spec.cls === 'staff' ? 0.255 : 0.265,
-        });
+        drawPaintedActor(
+          ctx,
+          spec.avatar ? tintedHeroSource(spec.cls, spec.avatar, pose, img) : img,
+          opts,
+          action,
+          at,
+          walk,
+          alpha,
+          seed,
+          { shadow: spec.cls === 'staff' ? 0.255 : 0.265 },
+        );
       } else {
         const info = spec.kind === 'mob' ? paintedMobInfo(spec.icon) : null;
         const look = lookFor(spec);
@@ -709,7 +681,7 @@ function paintHeroPortrait(cv: HTMLCanvasElement, cls: HeroClass, avatar: Avatar
 export function heroPortraitDataUrl(cls: HeroClass, avatar?: unknown): string | null {
   if (typeof document === 'undefined') return null;
   const a = normalizeAvatar(avatar);
-  const key = `${cls}:${a.hairStyle}:${a.hairColor}:${a.eyeColor}:${a.skinTone}`;
+  const key = `${cls}:${avatarLookKey(a)}`;
   const hit = heroPortraitCache.get(key);
   if (hit) return hit;
   try {
@@ -735,7 +707,7 @@ let appliedHeroPortraitKey = '';
 export function applyHeroPortraitTheme(cls: HeroClass, avatar?: unknown): void {
   if (typeof document === 'undefined') return;
   const a = normalizeAvatar(avatar);
-  const key = `${cls}:${a.hairStyle}:${a.hairColor}:${a.eyeColor}:${a.skinTone}:${a.shoutPack}`;
+  const key = `${cls}:${avatarLookKey(a)}:${a.shoutPack}`;
   if (key === appliedHeroPortraitKey) return;
   const art = heroPortraitDataUrl(cls, a);
   if (!art) return;

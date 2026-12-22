@@ -7,6 +7,7 @@ import { actions, getGameState, useGame } from '../game/store';
 import { REGION_MAP, REGIONS } from '../game/world';
 import type { RegionDef } from '../game/types';
 import { BattleView2D } from '../two/BattleView2D';
+import { heroPortraitDataUrl } from '../two/sprite2d';
 import { fmt } from '../ui';
 
 function compText(region: RegionDef, comp: { mob: string; count: number }[]) {
@@ -249,6 +250,9 @@ function BattleArena() {
 
   const p = s.player!;
   const powers = heroStats(p);
+  // The battle HUD shows the same generated avatar portrait as the Hero screen and dialogue.
+  const hudPortrait =
+    heroPortraitDataUrl(p.cls, p.avatar) ?? (p.cls === 'sword' ? '/art/hero-sword.webp' : '/art/hero-staff.webp');
   const foes = b.units.filter((u) => u.team === 'enemy');
   const enemiesLeft = foes.filter((u) => u.alive).length;
   const leadFoe = foes.find((u) => u.alive && u.boss) ?? foes.find((u) => u.alive) ?? foes[0];
@@ -275,7 +279,7 @@ function BattleArena() {
               <Icon name="close" size={13} />
             </button>
             <div className={`bp-avatar cls-${p.cls}`}>
-              <img src={p.cls === 'sword' ? '/art/hero-sword.webp' : '/art/hero-staff.webp'} alt="" />
+              <img src={hudPortrait} alt="" />
             </div>
             <div className="bp-info">
               <div className="bp-line">

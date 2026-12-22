@@ -232,6 +232,16 @@ export function normalizeAvatar(value: unknown): AvatarConfig {
   return resolveAvatar(value).config;
 }
 
+/** Stable key of the avatar colors used by the painted sprites; the hair style stays painted. */
+export function avatarColorKey(config: AvatarConfig): string {
+  return `${config.hairColor}:${config.eyeColor}:${config.skinTone}`;
+}
+
+/** Stable key of the visible avatar look (hair style and colors); the shout pack does not change the art. */
+export function avatarLookKey(config: AvatarConfig): string {
+  return `${config.hairStyle}:${avatarColorKey(config)}`;
+}
+
 /** Code-drawn look for the hero with the chosen avatar, keeping the class outfit and weapon. */
 export function heroLook(cls: HeroClass, avatar?: unknown): Look {
   const base = HERO_LOOKS[cls] ?? HERO_LOOKS.sword;
