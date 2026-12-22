@@ -1,11 +1,11 @@
-import type { HeroClass } from '../game/types';
-import { clamp, drawBossAura, drawCrown, ell, paint } from './draw';
+import type { AvatarConfig, HeroClass } from '../game/types';
+import { clamp, drawBossAura, drawCrown, ell, paint, star4 } from './draw';
 import { drawHumanoid, type HumanoidState } from './hero2d';
-import { COMPANION_IDS, companionLook, HERO_LOOKS, type Look } from './looks';
+import { avatarSummary, COMPANION_IDS, companionLook, HERO_LOOKS, heroLook, normalizeAvatar, type Look } from './looks';
 import { drawMobArt, paintedMobInfo } from './mobs2d';
 
 export type SpriteSpec =
-  | { kind: 'hero'; cls: HeroClass }
+  | { kind: 'hero'; cls: HeroClass; avatar?: AvatarConfig }
   | { kind: 'companion'; id: string }
   | { kind: 'mob'; icon: string; color: string; boss?: boolean };
 
@@ -164,6 +164,8 @@ interface PaintedSet {
 /** Painted files and identity for one spec, or null when only code-drawn art exists. */
 function paintedSetFor(spec: SpriteSpec): PaintedSet | null {
   if (spec.kind === 'hero') {
+    // A chosen avatar uses the code-drawn hero, which carries every hair and color choice.
+    if (spec.avatar) return null;
     const prefix = `hero-${spec.cls}`;
     return { prefix, poses: HERO_POSES, id: `hero:${spec.cls}` };
   }
@@ -484,7 +486,7 @@ function paintedMobSource(icon: string, pose: string, img: HTMLImageElement, col
 }
 
 function lookFor(spec: SpriteSpec): Look | null {
-  if (spec.kind === 'hero') return HERO_LOOKS[spec.cls];
+  if (spec.kind === 'hero') return spec.avatar ? heroLook(spec.cls, spec.avatar) : HERO_LOOKS[spec.cls];
   if (spec.kind === 'companion') return companionLook(spec.id);
   return null;
 }
@@ -604,4 +606,152 @@ export function drawSprite(ctx: CanvasRenderingContext2D, spec: SpriteSpec, opts
   const glow = opts.glow ?? 0;
   if (glow > 0.02 && look) drawOrbGlow(ctx, look.orbRgb ?? '255,224,150', glow);
   ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Hero avatar portraits (generated from the chosen look, cached as data URLs)
+// ---------------------------------------------------------------------------
+
+interface PortraitTheme {
+  sky: readonly [string, string, string, string];
+  glow: string;
+  spark: string;
+}
+
+const PORTRAIT_THEMES: Record<HeroClass, PortraitTheme> = {
+  sword: {
+    sky: ['#7fc6ee', '#c9ebd2', '#fbe6a4', '#79b36d'],
+    glow: 'rgba(255, 248, 205, 0.92)',
+    spark: '#fff6c8',
+  },
+  staff: {
+    sky: ['#123a5e', '#2b778c', '#73c4bd', '#202b62'],
+    glow: 'rgba(214, 255, 242, 0.82)',
+    spark: '#e6fff8',
+  },
+};
+
+const heroPortraitCache = new Map<string, string>();
+
+function paintPortraitBackground(g: CanvasRenderingContext2D, W: number, H: number, cls: HeroClass): void {
+  const th = PORTRAIT_THEMES[cls] ?? PORTRAIT_THEMES.sword;
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  th.sky.forEach((c, i) => sky.addColorStop(i / (th.sky.length - 1), c));
+  g.fillStyle = sky;
+  g.fillRect(0, 0, W, H);
+
+  const gx = W * 0.48;
+  const gy = H * 0.43;
+  const gr = W * 0.66;
+  const glow = g.createRadialGradient(gx, gy, 2, gx, gy, gr);
+  glow.addColorStop(0, th.glow);
+  glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, W, H);
+
+  // Sunburst rays behind the head.
+  g.save();
+  g.translate(gx, gy);
+  g.globalAlpha = 0.1;
+  g.fillStyle = '#ffffff';
+  for (let i = 0; i < 10; i++) {
+    g.rotate(Math.PI / 5);
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(W, -W * 0.05);
+    g.lineTo(W, W * 0.05);
+    g.closePath();
+    g.fill();
+  }
+  g.restore();
+
+  const spark = (x: number, y: number, r: number, color: string, a: number): void => {
+    g.save();
+    g.globalAlpha = a;
+    star4(g, x * W, y * H, r * W, color);
+    g.restore();
+  };
+  spark(0.13, 0.17, 0.045, th.spark, 0.95);
+  spark(0.86, 0.13, 0.034, th.spark, 0.9);
+  spark(0.92, 0.43, 0.024, '#ffffff', 0.7);
+  spark(0.08, 0.52, 0.028, '#ffffff', 0.55);
+  spark(0.76, 0.07, 0.022, th.spark, 0.75);
+  spark(0.18, 0.73, 0.02, '#ffffff', 0.45);
+  spark(0.89, 0.69, 0.028, th.spark, 0.7);
+}
+
+function paintHeroPortrait(cv: HTMLCanvasElement, cls: HeroClass, avatar: AvatarConfig): boolean {
+  const g = cv.getContext('2d');
+  if (!g) return false;
+  const W = cv.width;
+  const H = cv.height;
+  paintPortraitBackground(g, W, H, cls);
+  const look = heroLook(cls, avatar);
+  const st: HumanoidState = { t: 0.9, seed: 0.4, walk: 0, phase: 0, act: 'idle', at: 0, wr: 0.07 };
+  // Head-and-shoulders crop: the face fills the frame so hair, eyes and skin tone read clearly.
+  // A ponytail reaches farther right, so that crop shifts left to keep the whole silhouette in view.
+  const ponytail = look.style === 'ponytail';
+  const s = W * 1.1;
+  const cx = W * (ponytail ? 0.41 : 0.49);
+  const feetY = H + 0.075 * s;
+  g.save();
+  g.translate(cx, feetY);
+  g.scale(s, s);
+  drawHumanoid(g, look, st);
+  g.restore();
+  return true;
+}
+
+/**
+ * Cached PNG data URL of a 3:4 head-and-shoulders portrait of the hero with the chosen avatar.
+ * Code art carries hair style, hair color, eye color and skin tone without editing images.
+ */
+export function heroPortraitDataUrl(cls: HeroClass, avatar?: unknown): string | null {
+  if (typeof document === 'undefined') return null;
+  const a = normalizeAvatar(avatar);
+  const key = `${cls}:${a.hairStyle}:${a.hairColor}:${a.eyeColor}:${a.skinTone}`;
+  const hit = heroPortraitCache.get(key);
+  if (hit) return hit;
+  try {
+    const cv = document.createElement('canvas');
+    cv.width = 360;
+    cv.height = 480;
+    if (!paintHeroPortrait(cv, cls, a)) return null;
+    const url = cv.toDataURL('image/png');
+    heroPortraitCache.set(key, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+let appliedHeroPortraitKey = '';
+
+/**
+ * Show the chosen avatar on the Hero screen (a screen this change cannot edit) by setting CSS
+ * variables on the root element. The stylesheet reads them for the hero card, the active class
+ * card and the top bar avatar. Does nothing outside the browser or when canvas is unavailable.
+ */
+export function applyHeroPortraitTheme(cls: HeroClass, avatar?: unknown): void {
+  if (typeof document === 'undefined') return;
+  const a = normalizeAvatar(avatar);
+  const key = `${cls}:${a.hairStyle}:${a.hairColor}:${a.eyeColor}:${a.skinTone}:${a.shoutPack}`;
+  if (key === appliedHeroPortraitKey) return;
+  const art = heroPortraitDataUrl(cls, a);
+  if (!art) return;
+  appliedHeroPortraitKey = key;
+  const root = document.documentElement;
+  root.style.setProperty('--hero-avatar-art', `url("${art}")`);
+  root.style.setProperty('--hero-avatar-meta', JSON.stringify(`Look: ${avatarSummary(a)}`));
+  root.classList.add('has-hero-avatar');
+}
+
+/** Remove the avatar theme when there is no player, for example after a reset. */
+export function clearHeroPortraitTheme(): void {
+  appliedHeroPortraitKey = '';
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.classList.remove('has-hero-avatar');
+  root.style.removeProperty('--hero-avatar-art');
+  root.style.removeProperty('--hero-avatar-meta');
 }

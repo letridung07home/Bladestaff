@@ -5,6 +5,7 @@ import { arenaGeom, arenaPaintedGeom, arenaPaintedRect, drawArenaBackdrop, drawA
 import { drawVfx2D, type FxDraw } from './battleFx';
 import { clamp, star4 } from './draw';
 import { drawSprite, imageReady, preloadSprites, SpriteGate, spriteLoadKey, type SpriteAction, type SpriteSpec } from './sprite2d';
+import { shoutLinesFor } from './looks';
 import { theme2d, type Theme2D } from './theme2d';
 
 interface UnitVis2D {
@@ -63,7 +64,6 @@ interface VfxEntry2D {
   max: number;
 }
 
-const ALLY_CHEERS = ['Let\'s go!', 'For Kanstein!', 'Take this!', 'I won\'t lose!', 'Watch this!'];
 const COMP_CHEERS = ['Go, go, go!', 'Leave it to me!', 'Together!', 'Nice!', 'Right behind you!'];
 
 function hashStr(s: string): number {
@@ -112,6 +112,8 @@ export class BattleView2D {
   private focusUntil = 0;
   private bgImg: HTMLImageElement | null = null;
   private cheerSeq = 0;
+  /** Battle lines for the hero's chosen shout pack (old saves use Heroic). */
+  private heroShouts: readonly string[] = shoutLinesFor('heroic');
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -141,6 +143,7 @@ export class BattleView2D {
 
   sync(b: BattleState | null, region: RegionDef, player: PlayerState): void {
     if (!b) return;
+    this.heroShouts = shoutLinesFor(player.avatar?.shoutPack);
     if (region.id !== this.regionId) {
       this.regionId = region.id;
       this.th = theme2d(region.id);
@@ -406,7 +409,7 @@ export class BattleView2D {
   private cheer(v: UnitVis2D, hold = 1.05): void {
     if (v.team !== 'ally') return;
     if (this.time < v.bubbleFreeAt) return;
-    const pool = v.hero ? ALLY_CHEERS : COMP_CHEERS;
+    const pool = v.hero ? this.heroShouts : COMP_CHEERS;
     v.bubble.textContent = pool[this.cheerSeq++ % pool.length];
     v.bubbleUntil = this.time + hold;
     // Throttle so the party does not talk over each other in melee.

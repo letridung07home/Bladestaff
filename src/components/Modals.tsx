@@ -5,6 +5,7 @@ import { ELEMENT_INFO, RARITY_COLOR, RARITY_NAME, skillTypeLabel } from '../game
 import { actions, useGame, type GachaReveal, type RegionClearInfo } from '../game/store';
 import { REGION_MAP } from '../game/world';
 import type { DialogueState, GachaResult, WelcomeInfo } from '../game/types';
+import { heroPortraitDataUrl } from '../two/sprite2d';
 import { fmt, fmtDuration } from '../ui';
 
 export function Modal({
@@ -28,9 +29,11 @@ export function Modal({
 // ---------------------------------------------------------------------------
 
 export function DialogueModal({ dialogue }: { dialogue: DialogueState }) {
+  const s = useGame();
   const [idx, setIdx] = useState(0);
   const line = dialogue.lines[Math.min(idx, dialogue.lines.length - 1)];
   const last = idx >= dialogue.lines.length - 1;
+  const heroPortrait = line.heroPortrait && s.player ? heroPortraitDataUrl(s.player.cls, s.player.avatar) : null;
   const advance = () => {
     if (last) actions.finishDialogue();
     else setIdx((i) => i + 1);
@@ -43,7 +46,9 @@ export function DialogueModal({ dialogue }: { dialogue: DialogueState }) {
         {dialogue.title && <div className="kicker center dialogue-kicker">{dialogue.title}</div>}
         <div className="dialogue-stage">
           <div className="dialogue-portrait-wrap">
-            {line.portrait ? (
+            {heroPortrait ? (
+              <img className="dialogue-portrait hero-portrait" src={heroPortrait} alt={line.speaker} />
+            ) : line.portrait ? (
               <img className="dialogue-portrait" src={line.portrait} alt={line.speaker} />
             ) : (
               <div className="dialogue-portrait placeholder">

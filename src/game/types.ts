@@ -4,6 +4,20 @@ export type Element = 'fire' | 'water' | 'wind' | 'earth' | 'light' | 'dark';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 export type HeroClass = 'sword' | 'staff';
 export type SkillClass = 'sword' | 'staff';
+export type HairStyleId = 'spiky' | 'swept' | 'ponytail' | 'long';
+export type HairColorId = 'chestnut' | 'golden' | 'raven' | 'crimson' | 'silver' | 'azure';
+export type EyeColorId = 'amber' | 'emerald' | 'sapphire' | 'violet' | 'rose';
+export type SkinToneId = 'fair' | 'peach' | 'honey' | 'bronze';
+export type ShoutPackId = 'heroic' | 'fierce' | 'calm';
+
+/** The hero's chosen look and voice, set at New Journey and kept in the save. */
+export interface AvatarConfig {
+  hairStyle: HairStyleId;
+  hairColor: HairColorId;
+  eyeColor: EyeColorId;
+  skinTone: SkinToneId;
+  shoutPack: ShoutPackId;
+}
 export type JobTier = 1 | 2 | 3;
 export type SkillType = 'attack' | 'heal' | 'shield' | 'buff';
 export type Targeting = 'single' | 'aoe' | 'all' | 'chain';
@@ -191,6 +205,8 @@ export interface MerchantState {
 export interface PlayerState {
   name: string;
   cls: HeroClass;
+  /** Chosen at New Journey. Missing on old saves; normalized to the default look when loaded. */
+  avatar?: AvatarConfig;
   /** Advanced job ids unlocked through Summon, for both base classes. */
   unlockedJobs: string[];
   level: number;
@@ -249,6 +265,8 @@ export interface Toast {
 export interface DialogueLine {
   speaker: string;
   portrait?: string;
+  /** Draw the player's own avatar as the portrait instead of a file path. */
+  heroPortrait?: boolean;
   text: string;
 }
 

@@ -1,4 +1,12 @@
-import type { HeroClass } from '../game/types';
+import type {
+  AvatarConfig,
+  EyeColorId,
+  HairColorId,
+  HairStyleId,
+  HeroClass,
+  ShoutPackId,
+  SkinToneId,
+} from '../game/types';
 
 export type HairStyle = 'spiky' | 'swept' | 'ponytail' | 'long' | 'bob' | 'twintails' | 'short' | 'beard';
 export type WeaponKind = 'sword' | 'saber' | 'greatsword' | 'staff' | 'blossom' | 'tide' | 'none';
@@ -73,6 +81,186 @@ export const HERO_LOOKS: Record<HeroClass, Look> = {
     face: 'smile',
   },
 };
+
+// ---------------------------------------------------------------------------
+// Player avatar options (chosen at New Journey)
+// ---------------------------------------------------------------------------
+
+export interface HairStyleOption {
+  id: HairStyleId;
+  name: string;
+  blurb: string;
+}
+
+export interface HairColorOption {
+  id: HairColorId;
+  name: string;
+  hair: string;
+  hairL: string;
+  hairD: string;
+}
+
+export interface EyeColorOption {
+  id: EyeColorId;
+  name: string;
+  color: string;
+}
+
+export interface SkinToneOption {
+  id: SkinToneId;
+  name: string;
+  color: string;
+}
+
+export interface ShoutPackOption {
+  id: ShoutPackId;
+  name: string;
+  blurb: string;
+  /** Line the hero speaks in the prologue. */
+  greeting: string;
+  /** Battle cheers shown above the hero. */
+  lines: readonly string[];
+}
+
+export const AVATAR_HAIR_STYLES: readonly HairStyleOption[] = [
+  { id: 'spiky', name: 'Spiky', blurb: 'Bold and wild' },
+  { id: 'swept', name: 'Swept', blurb: 'Smooth side part' },
+  { id: 'ponytail', name: 'Ponytail', blurb: 'High and lively' },
+  { id: 'long', name: 'Long', blurb: 'Loose and flowing' },
+];
+
+export const AVATAR_HAIR_COLORS: readonly HairColorOption[] = [
+  { id: 'chestnut', name: 'Chestnut', hair: '#8b5431', hairL: '#c1814d', hairD: '#5f3720' },
+  { id: 'golden', name: 'Golden', hair: '#d39a32', hairL: '#f6d06a', hairD: '#95651c' },
+  { id: 'raven', name: 'Raven', hair: '#2f2738', hairL: '#5f5170', hairD: '#181320' },
+  { id: 'crimson', name: 'Crimson', hair: '#b03545', hairL: '#e66470', hairD: '#741d2e' },
+  { id: 'silver', name: 'Silver', hair: '#b8c2d6', hairL: '#eef3fb', hairD: '#7a88a3' },
+  { id: 'azure', name: 'Azure', hair: '#3c6fc4', hairL: '#79a9f2', hairD: '#244a8c' },
+];
+
+export const AVATAR_EYE_COLORS: readonly EyeColorOption[] = [
+  { id: 'amber', name: 'Amber', color: '#ff9f2e' },
+  { id: 'emerald', name: 'Emerald', color: '#2fc47e' },
+  { id: 'sapphire', name: 'Sapphire', color: '#3f8cff' },
+  { id: 'violet', name: 'Violet', color: '#b487ff' },
+  { id: 'rose', name: 'Rose', color: '#ff5d7c' },
+];
+
+export const AVATAR_SKIN_TONES: readonly SkinToneOption[] = [
+  { id: 'fair', name: 'Fair', color: '#ffd9b8' },
+  { id: 'peach', name: 'Peach', color: '#f3b98f' },
+  { id: 'honey', name: 'Honey', color: '#dc9d6e' },
+  { id: 'bronze', name: 'Bronze', color: '#b87a4c' },
+];
+
+export const AVATAR_SHOUT_PACKS: readonly ShoutPackOption[] = [
+  {
+    id: 'heroic',
+    name: 'Heroic',
+    blurb: 'Rousing cries for Kanstein',
+    greeting: "I'm ready. Let's free Kanstein together!",
+    lines: ["Let's go!", 'For Kanstein!', 'Take this!', "I won't lose!", 'Watch this!'],
+  },
+  {
+    id: 'fierce',
+    name: 'Fierce',
+    blurb: 'Bold taunts and challenges',
+    greeting: 'Good. Point me at the Hieromons!',
+    lines: ['Come on!', 'Is that all you have?', 'Out of my way!', 'Too slow!', "I'll break through!"],
+  },
+  {
+    id: 'calm',
+    name: 'Calm',
+    blurb: 'Cool-headed one-liners',
+    greeting: "I'll do my part. Let's take it one step at a time.",
+    lines: ['Steady now.', 'I see the opening.', 'One step at a time.', 'Not yet.', 'Almost there.'],
+  },
+];
+
+export const DEFAULT_AVATAR: AvatarConfig = {
+  hairStyle: 'spiky',
+  hairColor: 'chestnut',
+  eyeColor: 'amber',
+  skinTone: 'fair',
+  shoutPack: 'heroic',
+};
+
+/** Pick the option with this id, else the default option. */
+function pickOption<T extends string, O extends { id: T }>(list: readonly O[], value: unknown, fallbackId: T): O {
+  return (
+    (typeof value === 'string' ? list.find((o) => o.id === value) : undefined) ??
+    list.find((o) => o.id === fallbackId) ??
+    list[0]
+  );
+}
+
+export interface ResolvedAvatar {
+  config: AvatarConfig;
+  hairStyle: HairStyleOption;
+  hairColor: HairColorOption;
+  eyeColor: EyeColorOption;
+  skinTone: SkinToneOption;
+  shoutPack: ShoutPackOption;
+}
+
+/** Normalize an avatar and return the matching option entries in one step. */
+export function resolveAvatar(avatar?: unknown): ResolvedAvatar {
+  const raw = (avatar && typeof avatar === 'object' ? avatar : {}) as Partial<Record<keyof AvatarConfig, unknown>>;
+  const hairStyle = pickOption(AVATAR_HAIR_STYLES, raw.hairStyle, DEFAULT_AVATAR.hairStyle);
+  const hairColor = pickOption(AVATAR_HAIR_COLORS, raw.hairColor, DEFAULT_AVATAR.hairColor);
+  const eyeColor = pickOption(AVATAR_EYE_COLORS, raw.eyeColor, DEFAULT_AVATAR.eyeColor);
+  const skinTone = pickOption(AVATAR_SKIN_TONES, raw.skinTone, DEFAULT_AVATAR.skinTone);
+  const shoutPack = pickOption(AVATAR_SHOUT_PACKS, raw.shoutPack, DEFAULT_AVATAR.shoutPack);
+  return {
+    config: {
+      hairStyle: hairStyle.id,
+      hairColor: hairColor.id,
+      eyeColor: eyeColor.id,
+      skinTone: skinTone.id,
+      shoutPack: shoutPack.id,
+    },
+    hairStyle,
+    hairColor,
+    eyeColor,
+    skinTone,
+    shoutPack,
+  };
+}
+
+/** Keep only valid option ids; missing or unknown values fall back to the default look. */
+export function normalizeAvatar(value: unknown): AvatarConfig {
+  return resolveAvatar(value).config;
+}
+
+/** Code-drawn look for the hero with the chosen avatar, keeping the class outfit and weapon. */
+export function heroLook(cls: HeroClass, avatar?: unknown): Look {
+  const base = HERO_LOOKS[cls] ?? HERO_LOOKS.sword;
+  const { config, hairColor, eyeColor, skinTone } = resolveAvatar(avatar);
+  return {
+    ...base,
+    style: config.hairStyle,
+    skin: skinTone.color,
+    hair: hairColor.hair,
+    hairL: hairColor.hairL,
+    hairD: hairColor.hairD,
+    eye: eyeColor.color,
+  };
+}
+
+/** Short readable line of the chosen look, shown on the Hero card. */
+export function avatarSummary(avatar?: unknown): string {
+  const { hairStyle, hairColor, eyeColor, skinTone, shoutPack } = resolveAvatar(avatar);
+  return `${hairStyle.name} hair · ${hairColor.name} · ${eyeColor.name} eyes · ${skinTone.name} skin · ${shoutPack.name} shouts`;
+}
+
+export function shoutPackFor(id: unknown): ShoutPackOption {
+  return pickOption(AVATAR_SHOUT_PACKS, id, DEFAULT_AVATAR.shoutPack);
+}
+
+/** Battle cheers for the chosen shout pack; falls back to the Heroic pack for old saves. */
+export function shoutLinesFor(id: unknown): readonly string[] {
+  return shoutPackFor(id).lines;
+}
 
 export const COMPANION_LOOKS: Record<string, Look> = {
   aria: {

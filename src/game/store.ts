@@ -41,7 +41,10 @@ import {
 import { CLASS_TITLE, SKILL_MAP, getJob, getPassive } from './skills';
 import { REGION_MAP, REGION_ORDER } from './world';
 import { fmt } from '../ui';
+import { normalizeAvatar, shoutPackFor } from '../two/looks';
+import { applyHeroPortraitTheme, clearHeroPortraitTheme } from '../two/sprite2d';
 import type {
+  AvatarConfig,
   DialogueLine,
   DialogueState,
   GachaResult,
@@ -110,6 +113,12 @@ const INTRO_LINES: DialogueLine[] = [
   },
 ];
 
+/** Prologue lines: the twins speak first, then the player's own hero answers in the chosen shout pack. */
+function introLines(p: PlayerState): DialogueLine[] {
+  const pack = shoutPackFor(p.avatar?.shoutPack);
+  return [...INTRO_LINES, { speaker: p.name, heroPortrait: true, text: pack.greeting }];
+}
+
 const MAX_TOASTS = 4;
 
 let listeners = new Set<() => void>();
@@ -143,10 +152,20 @@ function freshState(loadedPlayer: PlayerState | null, savedAt: number): GameStat
 function initState(): GameState {
   const loaded = loadSave();
   savedAtRef = loaded?.savedAt ?? Date.now();
-  return freshState(loaded?.player ?? null, loaded?.savedAt ?? 0);
+  // Old saves have no avatar field: give them the default look.
+  const player = loaded ? { ...loaded.player, avatar: normalizeAvatar(loaded.player.avatar) } : null;
+  return freshState(player, loaded?.savedAt ?? 0);
 }
 
 let state: GameState = initState();
+
+/** Keep the Hero screen portrait and look summary in sync with the player's avatar. */
+function syncAvatarTheme(player: PlayerState | null): void {
+  if (player) applyHeroPortraitTheme(player.cls, player.avatar);
+  else clearHeroPortraitTheme();
+}
+
+syncAvatarTheme(state.player);
 
 function subscribe(cb: () => void) {
   listeners.add(cb);
@@ -156,6 +175,7 @@ function subscribe(cb: () => void) {
 }
 
 function notify() {
+  syncAvatarTheme(state.player);
   listeners.forEach((l) => l());
 }
 
@@ -299,15 +319,16 @@ function applyBattleOutcome(draftB: BattleState) {
 export const actions = {
   addToast,
 
-  newGame() {
+  newGame(avatar?: Partial<AvatarConfig>) {
     const p = createNewPlayer(Date.now());
+    p.avatar = normalizeAvatar(avatar);
     savedAtRef = Date.now();
     state = {
       ...freshState(p, 0),
       screen: 'title',
       dialogue: {
         title: 'Prologue · The Fog',
-        lines: INTRO_LINES,
+        lines: introLines(p),
         cta: 'Enter Kanstein',
         action: 'enterWorld',
       },
