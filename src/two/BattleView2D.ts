@@ -5,7 +5,7 @@ import { arenaGeom, arenaPaintedGeom, arenaPaintedRect, drawArenaBackdrop, drawA
 import { drawVfx2D, type FxDraw } from './battleFx';
 import { clamp, star4 } from './draw';
 import { drawSprite, imageReady, preloadSprites, SpriteGate, spriteLoadKey, type SpriteAction, type SpriteSpec } from './sprite2d';
-import { shoutLinesFor } from './looks';
+import { avatarLookKey, normalizeAvatar, shoutLinesFor } from './looks';
 import { theme2d, type Theme2D } from './theme2d';
 
 interface UnitVis2D {
@@ -144,6 +144,7 @@ export class BattleView2D {
   sync(b: BattleState | null, region: RegionDef, player: PlayerState): void {
     if (!b) return;
     this.heroShouts = shoutLinesFor(player.avatar?.shoutPack);
+    const heroAvatar = normalizeAvatar(player.avatar);
     if (region.id !== this.regionId) {
       this.regionId = region.id;
       this.th = theme2d(region.id);
@@ -153,7 +154,7 @@ export class BattleView2D {
     this.fxPaused = b.paused;
     this.overlay.classList.toggle('fx-paused', b.paused);
 
-    const sig = `${b.regionId}:${b.stageIndex}:${b.heroClass}:${b.units.map((u) => `${u.id}/${u.icon}`).join(',')}`;
+    const sig = `${b.regionId}:${b.stageIndex}:${b.heroClass}:${avatarLookKey(heroAvatar)}:${b.units.map((u) => `${u.id}/${u.icon}`).join(',')}`;
     const restarted = b.time + 0.05 < this.lastTime;
     this.lastTime = b.time;
     if (sig !== this.sig || restarted) {
@@ -265,6 +266,7 @@ export class BattleView2D {
   // -------------------------------------------------------------------------
 
   private buildUnits(b: BattleState, region: RegionDef, player: PlayerState): void {
+    const heroAvatar = normalizeAvatar(player.avatar);
     this.clearFx();
     this.layoutReady = false;
     this.focusId = null;
@@ -279,7 +281,7 @@ export class BattleView2D {
     for (const u of b.units) {
       const lvl = u.hero || u.companionId ? player.level : u.boss ? region.recLevel[1] : Math.min(region.recLevel[1], region.recLevel[0] + b.stageIndex);
       let spec: SpriteSpec;
-      if (u.hero) spec = { kind: 'hero', cls: b.heroClass };
+      if (u.hero) spec = { kind: 'hero', cls: b.heroClass, avatar: heroAvatar };
       else if (u.companionId && COMPANION_MAP[u.companionId]) spec = { kind: 'companion', id: u.companionId };
       else spec = { kind: 'mob', icon: u.icon, color: u.color, boss: !!u.boss };
 

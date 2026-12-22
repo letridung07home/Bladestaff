@@ -2,7 +2,8 @@ import { COMPANION_MAP } from '../game/companions';
 import { bfsAdjacent, bfsPath, inMap, isWalkable, spawnMobForStage, tileChar } from '../game/engine';
 import { actions, getGameState } from '../game/store';
 import { MAP_H, MAP_W, REGION_MAP, REGION_ORDER } from '../game/world';
-import type { HeroClass, RegionDef } from '../game/types';
+import type { RegionDef } from '../game/types';
+import { avatarLookKey, normalizeAvatar } from './looks';
 import { buildGroundLayer, drawBackdrop, drawTileFx, gridAt, tRand, TILE, tileAtWorld, WORLD_H, WORLD_W, WORLD_X, WORLD_Y } from './worldArt';
 import { drawChest, drawDig, drawFogPuff, drawPortal, drawStatue } from './worldPois';
 import { borderProps, drawLandmark, drawTileProp } from './worldProps';
@@ -107,7 +108,7 @@ export class WorldView2D {
   private particles: Particle[] = [];
 
   private heroSpec: SpriteSpec | null = null;
-  private heroCls: HeroClass | null = null;
+  private heroKey = '';
   private partySpecs: SpriteSpec[] = [];
   private partyKey = '';
   private gate: SpriteGate;
@@ -174,9 +175,11 @@ export class WorldView2D {
 
     this.modalOpen = !!(st.dialogue || st.welcome || st.recruit || st.regionClear || st.gachaReveal || st.helpOpen || st.resetConfirm);
 
-    if (!this.heroSpec || this.heroCls !== p.cls) {
-      this.heroCls = p.cls;
-      this.heroSpec = { kind: 'hero', cls: p.cls };
+    const avatar = normalizeAvatar(p.avatar);
+    const heroKey = `${p.cls}:${avatarLookKey(avatar)}`;
+    if (!this.heroSpec || this.heroKey !== heroKey) {
+      this.heroKey = heroKey;
+      this.heroSpec = { kind: 'hero', cls: p.cls, avatar };
     }
     const partyKey = p.party.join(',');
     if (partyKey !== this.partyKey) {
