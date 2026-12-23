@@ -37,12 +37,14 @@ const NEIGHBORS: readonly [number, number][] = [
   [0, 1],
   [0, -1],
 ];
+const NEIGHBORS_8: readonly [number, number][] = [...NEIGHBORS, [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
-/** Connected regions of a pixel mask (4-neighbour). */
-function maskBlobs(mask: Uint8Array, w: number, h: number): MaskBlob[] {
+/** Connected regions of a pixel mask (4-neighbour, or 8-neighbour with `diagonal`). */
+function maskBlobs(mask: Uint8Array, w: number, h: number, diagonal = false): MaskBlob[] {
   const seen = new Uint8Array(w * h);
   const out: MaskBlob[] = [];
   const stack: number[] = [];
+  const steps = diagonal ? NEIGHBORS_8 : NEIGHBORS;
   for (let i = 0; i < w * h; i++) {
     if (!mask[i] || seen[i]) continue;
     const pixels: number[] = [];
@@ -61,7 +63,7 @@ function maskBlobs(mask: Uint8Array, w: number, h: number): MaskBlob[] {
       x1 = Math.max(x1, x);
       y0 = Math.min(y0, y);
       y1 = Math.max(y1, y);
-      for (const [dx, dy] of NEIGHBORS) {
+      for (const [dx, dy] of steps) {
         const nx = x + dx;
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
@@ -113,6 +115,16 @@ const RIM_BOTTOM = 0.1;
 const RIM_BLUE = 0.52;
 const RIM_BLUE_PEACH = 0.54;
 const RIM_BLUE_PINK = 0.6;
+// Neck skin under the jaw: the jaw span comes from this fraction of the lowest face rows, and the
+// shallow pink band and the connected coral grow limit are rows below the face.
+const NECK_JAW_ROWS = 0.18;
+const NECK_DEPTH = 9;
+const NECK_GROW_DEPTH = 12;
+// Staff robe collar V neck fill: the warm shadow window, the scan margin beside the face box
+// and a size cap for one patch.
+const NECK_CORAL_HUE = 22;
+const COLLAR_V_MARGIN = 0.1;
+const COLLAR_V_MAX = 32;
 
 /** Darker warm skin shading (blush, cheek and chin shadow). A narrower hue window is used in the eye margin so cream sclera stays. */
 function isSkinShadow(r: number, h: number, s: number, l: number, hMin = 3, hMax = 36): boolean {
@@ -125,9 +137,103 @@ function isSkinRim(r: number, b: number, h: number, s: number, l: number, pinkHu
   if (h >= 3 && h <= 19) return s >= 0.12;
   if (h > 19 && h <= 36 && s >= 0.1 && s <= 0.34) return true;
   if (h >= 12 && h <= 34 && s > 0.34 && s <= 0.62) return l >= 0.55 && l <= 0.86;
-  if (h > 19 && h <= 27 && s > 0.62) return b >= r * RIM_BLUE_PEACH && l >= 0.58 && l <= 0.83;
+  if (isSkinPeach(r, b, h, s, l, RIM_BLUE_PEACH)) return true;
   // Rose pink ear and cheek tones wrap around the hue circle.
   return pinkHue && r >= 180 && s >= 0.25 && l >= 0.64 && l <= 0.9 && b >= r * RIM_BLUE_PINK && (h <= 2 || h >= 340);
+}
+
+/** Rose and coral neck skin just under the jaw, where the painted fair shading sits. */
+function isSkinPink(r: number, b: number, h: number, s: number, l: number): boolean {
+  return (h <= 16 || h >= 338) && r >= 165 && s >= 0.35 && l >= 0.55 && l <= 0.92 && b >= r * RIM_BLUE;
+}
+
+/**
+ * Coral neck shading next to the pink neck skin. The jaw span, the link to pink skin and the
+ * patch guards keep cloth, trim and side hair highlights out; `hMax` widens the hue window for
+ * the warmer collar V shadow.
+ */
+function isSkinCoral(r: number, b: number, h: number, s: number, l: number, hMax = 20): boolean {
+  return (
+    h >= 6 && h <= hMax && r >= 165 && s >= 0.48 && l >= 0.55 && l <= 0.92 && b >= r * 0.44 && b <= r * 0.62
+  );
+}
+
+/** Saturated peach edge skin; `blueMin` is the lowest blue/red ratio that still reads as skin. */
+function isSkinPeach(r: number, b: number, h: number, s: number, l: number, blueMin: number): boolean {
+  return h > 19 && h <= 27 && s > 0.62 && b >= r * blueMin && l >= 0.58 && l <= 0.83;
+}
+
+/**
+ * Staff robe collar V: neck skin shows as a small warm V under the jaw above the brooch. A bright
+ * highlight can split the painted face mask, so the V may sit beside the strict jaw span. Mark a
+ * warm patch in the shallow band under the face when its whole top edge rests on accepted skin
+ * and part of its outline meets line art or cloth. Enclosed face holes (mouth, cheek blush) and
+ * chest cloth then stay painted. `isSkin` tells whether a pixel already counts as skin.
+ */
+function collarVMask(
+  px: Uint8ClampedArray,
+  w: number,
+  h: number,
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  isSkin: (x: number, y: number, i: number) => boolean,
+): Uint8Array {
+  const count = w * h;
+  const cand = new Uint8Array(count);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = y * w + x;
+      const o = i * 4;
+      if (px[o + 3] < 200) continue;
+      const r = px[o];
+      const b = px[o + 2];
+      const [ph, ps, pl] = rgbToHsl(r, px[o + 1], b);
+      if (
+        (isSkinPink(r, b, ph, ps, pl) || isSkinCoral(r, b, ph, ps, pl, NECK_CORAL_HUE)) &&
+        !isSkin(x, y, i)
+      ) {
+        cand[i] = 1;
+      }
+    }
+  }
+  const out = new Uint8Array(count);
+  for (const comp of maskBlobs(cand, w, h, true)) {
+    if (comp.n > COLLAR_V_MAX) continue;
+    const edge = new Set<number>();
+    let topN = 0;
+    let topSkin = 0;
+    for (const p of comp.pixels) {
+      const cx = p % w;
+      const cy = (p / w) | 0;
+      for (const [dx, dy] of NEIGHBORS_8) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const q = ny * w + nx;
+        if (!cand[q] && px[q * 4 + 3] >= 200) edge.add(q);
+      }
+      if (cy === 0) continue;
+      const up = (cy - 1) * w + cx;
+      if (cand[up] || px[up * 4 + 3] < 200) continue;
+      topN++;
+      if (isSkin(cx, cy - 1, up)) topSkin++;
+    }
+    // The patch hangs from accepted skin and is not an enclosed hole: at least a third of its
+    // opaque outline meets non-skin line art, cloth or trim.
+    if (topN === 0 || topSkin !== topN) continue;
+    let edgeSkin = 0;
+    let edgeOther = 0;
+    for (const q of edge) {
+      if (isSkin(q % w, (q / w) | 0, q)) edgeSkin++;
+      else edgeOther++;
+    }
+    if (edgeSkin > 0 && edgeOther * 2 >= edgeSkin) {
+      for (const p of comp.pixels) out[p] = 1;
+    }
+  }
+  return out;
 }
 
 /** Warm brown hair art (chestnut palette), from deep shadow to highlight. */
@@ -207,6 +313,58 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
     const mouthR = face.x1 - fw * 0.16;
     const rimX = Math.ceil(fw * RIM_SIDE);
     const rimB = Math.ceil(fh * RIM_BOTTOM);
+    // Neck skin can show below the lit face patch before the collar. The jaw span comes from the
+    // lowest face rows; only a shallow band below the face can be neck, not cape, cloth or gold.
+    const jawRows = Math.max(1, Math.ceil(fh * NECK_JAW_ROWS));
+    let jawL = face.x1;
+    let jawR = face.x0;
+    for (const p of face.pixels) {
+      if (((p / w) | 0) >= face.y1 - jawRows + 1) {
+        const fx = p % w;
+        if (fx < jawL) jawL = fx;
+        if (fx > jawR) jawR = fx;
+      }
+    }
+    const jawBottom = face.y1 + NECK_DEPTH;
+    // Pink neck skin in the shallow band under the jaw, then connected coral shading inside the
+    // jaw span so the rest of a neck patch stays whole (below the sword head box too).
+    const neckPink = new Uint8Array(count);
+    const neckSeeds: number[] = [];
+    for (let y = face.y1 + 1; y <= Math.min(h - 1, jawBottom); y++) {
+      for (let x = Math.max(0, jawL); x <= Math.min(w - 1, jawR); x++) {
+        const i = y * w + x;
+        if (!isOpaque(i)) continue;
+        const [ph, ps, pl] = hslAt(i);
+        if (isSkinPink(px[i * 4], px[i * 4 + 2], ph, ps, pl)) {
+          neckPink[i] = 1;
+          neckSeeds.push(i);
+        }
+      }
+    }
+    const neckGrowBottom = Math.min(h - 1, face.y1 + NECK_GROW_DEPTH);
+    while (neckSeeds.length) {
+      const p = neckSeeds.pop()!;
+      const sx = p % w;
+      const sy = (p / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = sx + dx;
+          const ny = sy + dy;
+          if (nx < jawL || nx > jawR || ny <= face.y1 || ny > neckGrowBottom) continue;
+          const q = ny * w + nx;
+          if (neckPink[q] || !isOpaque(q)) continue;
+          const [qh, qs, ql] = hslAt(q);
+          if (
+            isSkinCoral(px[q * 4], px[q * 4 + 2], qh, qs, ql) ||
+            (ny > headY1 && isSkinPink(px[q * 4], px[q * 4 + 2], qh, qs, ql))
+          ) {
+            neckPink[q] = 1;
+            neckSeeds.push(q);
+          }
+        }
+      }
+    }
     const chinT = face.y1 + fh * 0.25;
     const chinL = face.x0 - fw * 0.05;
     const chinR = face.x1 + fw * 0.05;
@@ -318,6 +476,49 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
       }
     }
 
+    // One pixel is skin when it is lit face, its shading halo, the face rim band, the neck patch
+    // under the jaw or the warm peach edge just below the face box. The iris box stays untouched;
+    // the eye box margin still takes skin tones so no fair patches stay beside the eyes, while
+    // cream sclera and lashes keep their painted color. In the face box every light warm pixel is
+    // skin; beside it, only bright or pink pixels are skin, so orange hair highlights keep the
+    // hair palette. Darker shadow tones in the face middle or next to lit face skin are skin too.
+    const isSkinAt = (x: number, y: number, i: number): boolean => {
+      if (inIrisBox(x, y)) return false;
+      const r = px[i * 4];
+      const b = px[i * 4 + 2];
+      const [ph, ps, pl] = hslAt(i);
+      if (inEyeBox(x, y)) return isSkinShadow(r, ph, ps, pl, 5, 34);
+      // The face rim band covers the outer cheek, ear and chin band around the lit skin patch
+      // where the painted fair shading blends into the outline.
+      const onRim = x >= face.x0 - rimX && x <= face.x1 + rimX && y >= face.y0 - 1 && y <= face.y1 + rimB;
+      const inFaceCenter = x > centerL && x < centerR && y > centerT && y <= face.y1;
+      const underJawPeach =
+        y > face.y1 && y <= face.y1 + rimB && x >= face.x0 && x <= face.x1 && isSkinPeach(r, b, ph, ps, pl, RIM_BLUE);
+      return (
+        (x >= faceL && x <= faceR && y >= faceT && y <= faceB && isSkinPixel(r, ph, ps, pl)) ||
+        isSkinTone(r, ph, ps, pl) ||
+        ((inFaceCenter || nearFace[i] === 1) && isSkinShadow(r, ph, ps, pl)) ||
+        (onRim && !inFaceCenter && isSkinRim(r, b, ph, ps, pl, y <= face.y1)) ||
+        neckPink[i] === 1 ||
+        underJawPeach
+      );
+    };
+
+    // The staff robe collar V can sit beside the strict jaw span; see collarVMask.
+    const collarMargin = Math.ceil(fw * COLLAR_V_MARGIN);
+    const collarV = longSides
+      ? collarVMask(
+          px,
+          w,
+          h,
+          Math.max(0, face.x0 - collarMargin),
+          Math.min(w - 1, face.x1 + collarMargin),
+          face.y1 + 1,
+          Math.min(h - 1, face.y1 + NECK_DEPTH),
+          isSkinAt,
+        )
+      : new Uint8Array(count);
+
     // Color shifts derived from the painted defaults (chestnut, amber, fair).
     const hairDark = parseHex(hairColor.hairD) ?? [0, 0, 0];
     const hairMid = parseHex(hairColor.hair) ?? [0, 0, 0];
@@ -340,8 +541,6 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
         const i = y * w + x;
         if (!isOpaque(i)) continue;
         const o = i * 4;
-        const r = px[o];
-        const b = px[o + 2];
         const [ph, ps, pl] = hslAt(i);
         let out: Rgb | null = null;
         if (doEye && eyeMask[i]) {
@@ -349,28 +548,11 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
         } else if (handMask[i]) {
           out = recolorSkin(ph, ps, pl);
         } else if (x >= headX0 && x <= headX1 && y >= headY0 && y <= headY1) {
-          const inFaceArea = x >= faceL && x <= faceR && y >= faceT && y <= faceB;
           // The middle of the face keeps its painted eyes and brows; only the outer rim of the
           // face box (fringe and side locks) can take the hair color.
           const inFaceCenter = x > centerL && x < centerR && y > centerT && y <= face.y1;
           const inEye = inEyeBox(x, y);
-          // The face rim band covers the outer cheek, ear and chin band around the lit skin patch
-          // where the painted fair shading blends into the outline.
-          const onRim =
-            x >= face.x0 - rimX && x <= face.x1 + rimX && y >= face.y0 - 1 && y <= face.y1 + rimB;
-          // The iris box stays untouched; the eye box margin still takes skin tones so no fair
-          // patches stay beside the eyes, while cream sclera and lashes keep their painted color.
-          // In the face box every light warm pixel is skin; beside it, only bright or pink pixels
-          // are skin, so orange hair highlights keep the hair palette. Darker shadow tones in the
-          // face middle or next to lit face skin are skin too.
-          const skin =
-            !inIrisBox(x, y) &&
-            (inEye
-              ? isSkinShadow(r, ph, ps, pl, 5, 34)
-              : (inFaceArea && isSkinPixel(r, ph, ps, pl)) ||
-                isSkinTone(r, ph, ps, pl) ||
-                ((inFaceCenter || nearFace[i] === 1) && isSkinShadow(r, ph, ps, pl)) ||
-                (onRim && !inFaceCenter && isSkinRim(r, b, ph, ps, pl, y <= face.y1)));
+          const skin = collarV[i] === 1 || isSkinAt(x, y, i);
           if (skin) {
             // Skin pixels never take the hair color, even when the skin tone stays fair.
             if (doSkin) out = recolorSkin(ph, ps, pl);
@@ -388,6 +570,9 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
             const underChin = longSides && y > chinT && x >= chinL && x <= chinR;
             if (!lowerFace && !underChin) out = hairTone(pl, hairDark, hairMid, hairLight);
           }
+        } else if (doSkin && neckPink[i]) {
+          // Sword poses end the head box just under the chin; the neck patch can dip below it.
+          out = recolorSkin(ph, ps, pl);
         }
         if (out) {
           px[o] = out[0];
