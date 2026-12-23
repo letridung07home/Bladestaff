@@ -11,7 +11,8 @@ import { AVATAR_EYE_COLORS, AVATAR_HAIR_COLORS, AVATAR_SKIN_TONES, avatarColorKe
 // eyes and fair skin. To show the chosen avatar colors without new image files, this module
 // finds those regions in the pixels and moves them to the chosen colors:
 //  - face: the largest connected skin patch, plus its shading halo and outer rim tones;
-//  - hair: the warm brown art in the head box around the face, outside the face centre;
+//  - hair: the warm brown art in the head box around the face, outside the face centre, plus the
+//    bright copper highlight on the staff walk-1 bob lock;
 //  - eyes: two small saturated iris patches in the upper face, with their sclera and lashes kept;
 //  - hands: small skin patches beside the body, outside the head box.
 // Recolored poses are cached per pose and colors.
@@ -236,9 +237,47 @@ function collarVMask(
   return out;
 }
 
-/** Warm brown hair art (chestnut palette), from deep shadow to highlight. */
-function isHairColor(h: number, s: number, l: number): boolean {
-  return h >= 8 && h <= 36 && s >= 0.17 && s <= 0.94 && l >= 0.1 && l <= 0.75;
+/**
+ * Warm brown hair art (chestnut palette), from deep shadow to highlight. `shine` also accepts the
+ * bright copper shine of the staff bob lock, whose light, saturated peach overlaps the skin
+ * palette; dark line art stays out in both ranges.
+ */
+function isHairColor(h: number, s: number, l: number, shine = false): boolean {
+  if (h < 8 || h > 36 || s < 0.17 || l < 0.1) return false;
+  if (s <= 0.94 && l <= 0.75) return true;
+  return shine && l > 0.5 && l <= 0.81;
+}
+
+/**
+ * Staff walk-1 right bob lock highlight. The lock beside the face carries a bright copper shine
+ * whose light, saturated peach pixels overlap the skin palette; they read as hair. Mark the lock
+ * pixels that connect to the column just right of the face outline, in the rows from the face box
+ * top to the rim under the jaw, passing through hair, shine and dark line art. That reaches the
+ * hair tip, stays clear of the pale cheek edge at the face box and of the warm hair rim above the
+ * box, and stops before the staff. The returned mask holds the hair and shine pixels of the lock,
+ * so the shine takes the hair tone.
+ */
+function bobHairMask(px: Uint8ClampedArray, w: number, h: number, face: MaskBox, rimB: number): Uint8Array {
+  const y0 = Math.max(0, face.y0 - 1);
+  const y1 = Math.min(h - 1, face.y1 + rimB);
+  const x0 = Math.min(w - 1, face.x1 + 2);
+  // 1 = dark line art, 2 = hair or shine; the lock grows through both.
+  const pass = new Uint8Array(w * h);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x < w; x++) {
+      const i = y * w + x;
+      if (px[i * 4 + 3] < 200) continue;
+      const [ph, ps, pl] = rgbToHsl(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]);
+      if (isHairColor(ph, ps, pl, true)) pass[i] = 2;
+      else if (pl < 0.35) pass[i] = 1;
+    }
+  }
+  const mask = new Uint8Array(w * h);
+  for (const blob of maskBlobs(pass, w, h, true)) {
+    if (!blob.pixels.some((p) => p % w === x0)) continue;
+    for (const p of blob.pixels) if (pass[p] === 2) mask[p] = 1;
+  }
+  return mask;
 }
 
 /** Store a recolor in the cache, dropping old entries when it grows large. */
@@ -476,14 +515,18 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
       }
     }
 
+    // Staff walk-1: the right bob lock highlight reads as hair; see bobHairMask.
+    const bobHair = longSides && pose === 'walk-1' ? bobHairMask(px, w, h, face, rimB) : new Uint8Array(count);
+
     // One pixel is skin when it is lit face, its shading halo, the face rim band, the neck patch
     // under the jaw or the warm peach edge just below the face box. The iris box stays untouched;
     // the eye box margin still takes skin tones so no fair patches stay beside the eyes, while
     // cream sclera and lashes keep their painted color. In the face box every light warm pixel is
     // skin; beside it, only bright or pink pixels are skin, so orange hair highlights keep the
-    // hair palette. Darker shadow tones in the face middle or next to lit face skin are skin too.
+    // hair palette. The staff walk-1 bob shine stays hair too. Darker shadow tones in the face
+    // middle or next to lit face skin are skin too.
     const isSkinAt = (x: number, y: number, i: number): boolean => {
-      if (inIrisBox(x, y)) return false;
+      if (bobHair[i] === 1 || inIrisBox(x, y)) return false;
       const r = px[i * 4];
       const b = px[i * 4 + 2];
       const [ph, ps, pl] = hslAt(i);
@@ -560,7 +603,7 @@ export function tintedHeroSource(cls: HeroClass, avatar: AvatarConfig, pose: str
             !inEye &&
             doHair &&
             !inFaceCenter &&
-            (isHairColor(ph, ps, pl) ||
+            (isHairColor(ph, ps, pl, bobHair[i] === 1) ||
               // Dark red-brown line art inside the hair, above the shoulders only so red capes stay red.
               (ph < 8 && ps >= 0.25 && ps <= 0.75 && pl >= 0.1 && pl <= 0.5 && y < shoulderY))
           ) {
